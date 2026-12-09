@@ -13,14 +13,21 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Run headless CLI with RR-Form.pdf
+# Run headless CLI with a self-contained dataset folder (e.g. data/Test/)
+# Reads data/Test/employees.xlsx & data/Test/ids/, writes PDFs to data/Test/output/
 pdf-bulk-fill \
   --pdf templates/pdf/RR-Form.pdf \
-  --template templates/excel/RR-Form_TEMPLATE.xlsx \
-  --source-dir data/input \
-  --image-dir data/input \
-  --output-dir data/output \
+  --template data/Test/TEMPLATE.xlsx \
   --flatten
+
+# Or override source/image/output paths explicitly:
+# pdf-bulk-fill \
+#   --pdf templates/pdf/RR-Form.pdf \
+#   --template data/Test/TEMPLATE.xlsx \
+#   --source-dir data/Test \
+#   --image-dir data/Test \
+#   --output-dir data/Test/output \
+#   --flatten
 
 # Optional flags:
 #   --allow-truncation      Truncate overlength AcroForm values with warnings instead of failing
@@ -34,6 +41,17 @@ pdf-bulk-fill --session session.json
 
 # Or launch interactive Tkinter file/password dialogs
 pdf-bulk-fill --gui
+```
+
+## Local Dataset Layout (`data/`, gitignored)
+Each company or batch lives in its own folder under `data/<dataset>/`:
+```text
+data/<dataset>/
+├── TEMPLATE.xlsx    # Cloned from templates/excel/RR-Form_TEMPLATE.xlsx
+├── employees.xlsx   # Source employee data (Sheet: Employees, <Location=ids>)
+├── ids/             # Normalized <EmpID>_front.png & <EmpID>_back.png images
+├── output/          # Default output directory when --output-dir is omitted
+└── raw/             # Optional untouched HR drops (source sheets & raw NIC folders)
 ```
 
 ## Template Formatting & Comb Options (`TEMPLATE.xlsx`)

@@ -34,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=str,
         default=None,
-        help="Output directory for generated PDFs (default: data/output).",
+        help="Output directory for generated PDFs (default: <template_dir>/output).",
     )
     parser.add_argument(
         "--source-dir",
@@ -110,11 +110,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         pdf_file = args.pdf or (session.pdf_file if session else None)
         template_file = args.template or (session.template_file if session else None)
-        output_dir = (
-            args.output_dir
-            or (session.output_dir if session and session.output_dir else None)
-            or "data/output"
-        )
         # Pass explicit CLI overrides only; run_batch() falls back to session values when None.
         source_dir = args.source_dir
         image_dir = args.image_dir
@@ -152,6 +147,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+        output_dir = (
+            args.output_dir
+            or (session.output_dir if session and session.output_dir else None)
+            or str(Path(template_file).parent / "output")
+        )
 
         summary = run_batch(
             pdf_file,

@@ -31,12 +31,16 @@ PDF_BULK_FILL/
 ├── templates/
 │   ├── pdf/                  # PDF form & letterhead templates (e.g., RR-Form.pdf)
 │   └── excel/                # Mapping template workbooks (e.g., TEMPLATE.xlsx)
-└── data/
-    ├── input/                # Source Excel files & employee ID images (gitignored)
-    └── output/               # Generated output PDFs (gitignored)
+└── data/                     # Local per-dataset workspaces (gitignored except .gitkeep)
+    └── <dataset>/
+        ├── TEMPLATE.xlsx     # Dataset-specific Data & Overlay mappings
+        ├── employees.xlsx    # Prepared employee data workbook
+        ├── ids/              # Extracted employee ID images (<EmpID>_front/back.png)
+        ├── output/           # Generated output PDFs
+        └── raw/              # Optional untouched HR source files & raw NIC folders
 ```
 
 ## 5. Git & Security Hygiene
-- Never commit sensitive employee data, real NIC images, passwords, or generated output PDFs (`data/input/*` and `data/output/*` remain gitignored, except `.gitkeep`).
+- Never commit sensitive employee data, real NIC images, passwords, session files, or generated output PDFs (`data/*` remains gitignored, except `data/.gitkeep`).
 - Reference the relevant issue number (e.g., `Refs #1` or `Closes #1`) in commit messages.
 - Keep commits focused to a single approved ticket.

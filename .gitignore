@@ -225,9 +225,8 @@ __marimo__/
 # PDF_BULK_FILL local data & temporary files
 .DS_Store
 session.json
+*_session.json
 ~temp~*.xlsx
-data/input/*
-!data/input/.gitkeep
-data/output/*
-!data/output/.gitkeep
+data/*
+!data/.gitkeep
 

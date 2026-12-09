@@ -263,6 +263,25 @@ def test_cli_headless_and_session_and_errors(tmp_path: Path) -> None:
         assert cli_main(["--gui"]) == 1
 
 
+def test_cli_defaults_output_source_and_image_dir_from_template_folder(
+    tmp_path: Path,
+) -> None:
+    dataset_dir = tmp_path / "SampleDataset"
+    dataset_dir.mkdir()
+    tpl_xlsx, _, _ = _build_rr_form_fixture(dataset_dir)
+
+    # Omit --source-dir, --image-dir, and --output-dir: all should resolve relative to template_dir
+    rc = cli_main([
+        "--pdf", str(RR_FORM_PATH),
+        "--template", str(tpl_xlsx),
+        "--flatten",
+    ])
+    assert rc == 0
+    default_out = dataset_dir / "output"
+    assert (default_out / "1001-Kamal Perera.pdf").exists()
+    assert (default_out / "1002-Nimal Silva.pdf").exists()
+
+
 def test_gui_dialogs_mocked() -> None:
     mock_tk = MagicMock()
     mock_root = MagicMock()
