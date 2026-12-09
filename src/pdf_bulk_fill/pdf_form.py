@@ -45,6 +45,9 @@ def expand_comb_groups(
     *,
     uppercase: bool = True,
     strict: bool = False,
+    wrap_mode: str = "continuous",
+    leading_space_on_newline: bool = False,
+    field_options: Mapping[str, Mapping[str, Any]] | None = None,
     warnings_out: list[str] | None = None,
 ) -> dict[str, Any]:
     """Expand high-level multi-line keys (e.g. ``FullName``) into individual comb fields."""
@@ -52,6 +55,9 @@ def expand_comb_groups(
     for key, value in field_values.items():
         if key in comb_groups:
             target_fields, box_lengths = comb_groups[key]
+            opts = field_options.get(key, {}) if field_options else {}
+            eff_wrap = opts.get("wrap_mode", wrap_mode)
+            eff_leading = opts.get("leading_space_on_newline", leading_space_on_newline)
             text_val = "" if value is None else str(value)
             try:
                 lines = split_for_comb(
@@ -59,6 +65,8 @@ def expand_comb_groups(
                     box_lengths,
                     uppercase=uppercase,
                     strict=True,
+                    wrap_mode=eff_wrap,
+                    leading_space_on_newline=eff_leading,
                 )
             except ValueError as exc:
                 if strict:
@@ -71,6 +79,8 @@ def expand_comb_groups(
                     box_lengths,
                     uppercase=uppercase,
                     strict=False,
+                    wrap_mode=eff_wrap,
+                    leading_space_on_newline=eff_leading,
                 )
                 msg = (
                     f"Truncated comb group '{key}' to fit capacity "
@@ -196,6 +206,9 @@ def fill_acroform(
     strict_maxlen: bool = False,
     strict_unknown_fields: bool = False,
     expand_groups: bool = True,
+    wrap_mode: str = "continuous",
+    leading_space_on_newline: bool = False,
+    field_options: Mapping[str, Mapping[str, Any]] | None = None,
     warnings_out: list[str] | None = None,
 ) -> dict[str, Any]:
     """Fill AcroForm comb text fields and checkboxes in a PDF and save to ``output_pdf``."""
@@ -205,7 +218,12 @@ def fill_acroform(
 
     resolved_values = (
         expand_comb_groups(
-            field_values, strict=strict_maxlen, warnings_out=warnings_out
+            field_values,
+            strict=strict_maxlen,
+            wrap_mode=wrap_mode,
+            leading_space_on_newline=leading_space_on_newline,
+            field_options=field_options,
+            warnings_out=warnings_out,
         )
         if expand_groups
         else dict(field_values)

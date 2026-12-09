@@ -51,8 +51,40 @@ _LITERAL_STRING_KEYS = frozenset(
         "Currency",
         "Locale",
         "InputLocale",
+        "CombWrap",
+        "CombLeadingSpace",
     }
 )
+
+VALID_COMB_WRAP_MODES = frozenset({"continuous", "word"})
+_TRUE_TOKENS = frozenset({"true", "yes", "1", "on"})
+_FALSE_TOKENS = frozenset({"false", "no", "0", "off"})
+
+
+def parse_comb_wrap(value: Any, *, context: str = "CombWrap") -> str:
+    """Validate and normalize a ``CombWrap`` mode (``'continuous'`` or ``'word'``)."""
+    normalized = "" if value is None else str(value).strip().lower()
+    if normalized not in VALID_COMB_WRAP_MODES:
+        raise TemplateParseError(
+            f"Invalid {context} value {value!r}; expected 'continuous' or 'word'."
+        )
+    return normalized
+
+
+def parse_comb_leading_space(value: Any, *, context: str = "CombLeadingSpace") -> bool:
+    """Validate and parse a boolean ``CombLeadingSpace`` setting."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    normalized = "" if value is None else str(value).strip().lower()
+    if normalized in _TRUE_TOKENS:
+        return True
+    if normalized in _FALSE_TOKENS:
+        return False
+    raise TemplateParseError(
+        f"Invalid {context} value {value!r}; expected a boolean (True/False)."
+    )
 
 _KV_PATTERN = re.compile(r"<([^=<>]+)=([^<>]*)>")
 _FUNC_PATTERN = re.compile(r"^(\w+)\((.*)\)$")
@@ -65,6 +97,8 @@ class TemplateSettings:
 
     currency: str | None = None
     input_locale: str | None = None
+    comb_wrap: str | None = None
+    comb_leading_space: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -253,13 +287,25 @@ def load_overlay_definitions(
 
             raw_param = row[COL_OVERLAY_PARAM] if len(row) > COL_OVERLAY_PARAM else None
             raw_preproc = row[COL_OVERLAY_PREPROC] if len(row) > COL_OVERLAY_PREPROC else None
+            parsed_params = parse_kv_pairs(raw_param)
+            if parsed_params is not None:
+                if "CombWrap" in parsed_params:
+                    parsed_params["CombWrap"] = parse_comb_wrap(
+                        parsed_params["CombWrap"],
+                        context=f"Overlay index {row_index} ('{name}') CombWrap",
+                    )
+                if "CombLeadingSpace" in parsed_params:
+                    parsed_params["CombLeadingSpace"] = parse_comb_leading_space(
+                        parsed_params["CombLeadingSpace"],
+                        context=f"Overlay index {row_index} ('{name}') CombLeadingSpace",
+                    )
 
             overlays.append(
                 OverlayDefinition(
                     index=int(row_index),
                     name=name,
                     content=content,
-                    params=parse_kv_pairs(raw_param),
+                    params=parsed_params,
                     preprocess=parse_kv_pairs(raw_preproc),
                 )
             )
@@ -288,18 +334,39 @@ def load_template_settings(
         sheet = wb[sheet_name]
         currency: str | None = None
         input_locale: str | None = None
+        comb_wrap: str | None = None
+        comb_leading_space: bool | None = None
         for row in sheet.iter_rows(values_only=True):
             if not row or len(row) < 2 or row[0] is None:
                 continue
             key = str(row[0]).strip().lower()
-            val = "" if row[1] is None else str(row[1]).strip()
+            raw_val = row[1]
+            if raw_val is None:
+                continue
+            val = str(raw_val).strip()
             if not val:
                 continue
             if key in ("currency", "defaultcurrency", "default_currency"):
                 currency = val
             elif key in ("inputlocale", "input_locale", "locale"):
                 input_locale = val
-        return TemplateSettings(currency=currency, input_locale=input_locale)
+            elif key in ("combwrap", "comb_wrap"):
+                comb_wrap = parse_comb_wrap(raw_val, context=f"Settings sheet '{row[0]}'")
+            elif key in (
+                "combleadingspace",
+                "comb_leading_space",
+                "leadingspaceonnewline",
+                "leading_space_on_newline",
+            ):
+                comb_leading_space = parse_comb_leading_space(
+                    raw_val, context=f"Settings sheet '{row[0]}'"
+                )
+        return TemplateSettings(
+            currency=currency,
+            input_locale=input_locale,
+            comb_wrap=comb_wrap,
+            comb_leading_space=comb_leading_space,
+        )
     finally:
         wb.close()
 

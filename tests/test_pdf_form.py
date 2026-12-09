@@ -53,12 +53,21 @@ def test_expand_comb_groups() -> None:
             "NIC": "901234567V",
         }
     )
-    assert expanded["Name 1"] == "DON KAMAL BANDARA"
-    assert expanded["Name 2"] == "WICKRAMASINGHE MUDIYANSELAGE"
-    assert expanded["Name 3"] == "PERERA"
+    assert expanded["Name 1"] == "DON KAMAL BANDARA WICK"
+    assert expanded["Name 2"] == "RAMASINGHE MUDIYANSELAGE PERERA"
+    assert expanded["Name 3"] == ""
     assert expanded["Name INI1"] == "D. K. B. PERERA"
     assert expanded["Name INI 2"] == ""
     assert expanded["NIC"] == "901234567V"
+
+    # Legacy word-wrap mode via explicit wrap_mode="word"
+    expanded_word = expand_comb_groups(
+        {"FullName": "don kamal bandara wickramasinghe mudiyanselage perera"},
+        wrap_mode="word",
+    )
+    assert expanded_word["Name 1"] == "DON KAMAL BANDARA"
+    assert expanded_word["Name 2"] == "WICKRAMASINGHE MUDIYANSELAGE"
+    assert expanded_word["Name 3"] == "PERERA"
 
 
 def test_fill_rr_form_editable_mode(tmp_path: Path) -> None:
@@ -93,8 +102,8 @@ def test_fill_rr_form_editable_mode(tmp_path: Path) -> None:
         assert widgets["Emp No"].field_value == "123456"
         assert widgets["Mem No"].field_value == "000789"
         assert widgets["NIC"].field_value == "199012345678"
-        assert widgets["Name 1"].field_value == "KAMAL BANDARA"
-        assert widgets["Name 2"].field_value == "WICKRAMASINGHE PERERA"
+        assert widgets["Name 1"].field_value == "KAMAL BANDARA WICKRAMA"
+        assert widgets["Name 2"].field_value == "SINGHE PERERA"
         assert widgets["Name 3"].field_value == ""
         assert widgets["Name INI1"].field_value == "K. B. W. PERERA"
         assert widgets["Mobile"].field_value == "0771234567"

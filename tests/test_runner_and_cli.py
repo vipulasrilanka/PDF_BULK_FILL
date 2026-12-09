@@ -161,9 +161,9 @@ def test_end_to_end_rr_form_batch_mixed_old_and_new_nics(tmp_path: Path) -> None
         assert widgets["Zone"] == "A"
         assert widgets["Emp No"] == "123456"
         assert widgets["NIC"] == "199012345678"
-        assert widgets["Name 1"] == "DON KAMAL BANDARA"
-        assert widgets["Name 2"] == "WICKRAMASINGHE MUDIYANSELAGE"
-        assert widgets["Name 3"] == "PERERA"
+        assert widgets["Name 1"] == "DON KAMAL BANDARA WICK"
+        assert widgets["Name 2"] == "RAMASINGHE MUDIYANSELAGE PERERA"
+        assert widgets["Name 3"] == ""
         assert widgets["Internet"] == "Yes"
         assert widgets["SMS"] == "Yes"
         assert "2026/11/21" in doc1[0].get_text()

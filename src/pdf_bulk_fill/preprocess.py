@@ -118,6 +118,38 @@ def _clean_opt_str(val: Any) -> str | None:
     return s if s else None
 
 
+def format_name_with_initials(value: Any, case: str | None = "UPPER") -> str:
+    """Format a Name-with-Initials string for comb fields by removing dots and spacing tokens.
+
+    Replaces ``.`` with a space, collapses consecutive whitespace into single spaces,
+    strips outer whitespace, and applies the requested casing (``UPPER`` by default).
+
+    Examples:
+        ``"J.S.DOE"`` -> ``"J S DOE"``
+        ``"A.B.C.D Smith"`` -> ``"A B C D SMITH"``
+        ``"E.F.G. Van Berg"`` -> ``"E F G VAN BERG"``
+    """
+    if value is None:
+        return ""
+    formatted = " ".join(str(value).replace(".", " ").split())
+    if not formatted:
+        return ""
+
+    mode = "upper" if case is None or not str(case).strip() else str(case).strip().lower()
+    if mode == "upper":
+        return formatted.upper()
+    if mode == "lower":
+        return formatted.lower()
+    if mode == "title":
+        return formatted.title()
+    if mode in ("keep", "preserve"):
+        return formatted
+    raise PreprocessError(
+        f"Unsupported case mode for FormatNameWithInitials: {case!r} "
+        "(expected 'UPPER', 'lower', 'Title', or 'keep')."
+    )
+
+
 def apply_preprocess(
     text: Any,
     preprocess_spec: dict[str, Any] | None,
@@ -202,6 +234,9 @@ def apply_preprocess(
             return text_str.title()
         return text_str
 
+    if name == "FormatNameWithInitials":
+        return format_name_with_initials(text, case=func.get("param2", "UPPER"))
+
     return text_str
 
 
@@ -211,11 +246,21 @@ def split_for_comb(
     *,
     uppercase: bool = True,
     strict: bool = False,
+    wrap_mode: str = "continuous",
+    leading_space_on_newline: bool = False,
 ) -> list[str]:
     """Split text across multiple fixed-box comb lines (e.g., [22, 31, 31]).
 
-    Packs words cleanly at word boundaries where possible. If a single word
-    exceeds the current line's box count, it is split across lines.
+    Supports two wrapping modes:
+    - ``"continuous"`` (default): fills comb boxes sequentially in order with a single
+      empty box between words, continuing straight into the next line when a word
+      crosses a line boundary. When ``leading_space_on_newline=False`` (default), a
+      word-separator space landing at box 1 of a new line is consumed so new lines
+      never begin with an empty box, and trailing spaces at line ends are trimmed.
+      When ``leading_space_on_newline=True``, that separator space is kept in box 1
+      of the new line.
+    - ``"word"``: packs whole words cleanly at word boundaries where possible; only
+      splits a single word when it exceeds an entire line's box count.
 
     Args:
         text: Input string to split.
@@ -223,9 +268,18 @@ def split_for_comb(
         uppercase: If True, converts text to uppercase (block letters).
         strict: If True, raises ValueError when text exceeds total box capacity;
             otherwise truncates cleanly at the end of the final line.
+        wrap_mode: ``"continuous"`` (default) or ``"word"``.
+        leading_space_on_newline: Whether to retain a separator space at box 1 of a
+            new line in ``"continuous"`` mode (default ``False``).
     """
     if not box_lengths or any(length <= 0 for length in box_lengths):
         raise ValueError("box_lengths must contain positive integers.")
+
+    mode = str(wrap_mode).strip().lower()
+    if mode not in ("continuous", "word"):
+        raise ValueError(
+            f"Unsupported wrap_mode {wrap_mode!r}; expected 'continuous' or 'word'."
+        )
 
     normalized = " ".join((text or "").split())
     if uppercase:
@@ -234,8 +288,35 @@ def split_for_comb(
     if not normalized:
         return [""] * len(box_lengths)
 
+    if mode == "continuous":
+        lines: list[str] = []
+        pos = 0
+        total_len = len(normalized)
+
+        for line_idx, limit in enumerate(box_lengths):
+            if pos >= total_len:
+                lines.append("")
+                continue
+            if line_idx > 0 and not leading_space_on_newline:
+                while pos < total_len and normalized[pos] == " ":
+                    pos += 1
+            if pos >= total_len:
+                lines.append("")
+                continue
+            raw_chunk = normalized[pos : pos + limit]
+            pos += len(raw_chunk)
+            chunk = raw_chunk.rstrip(" ") if (not leading_space_on_newline or raw_chunk.strip()) else raw_chunk
+            lines.append(chunk)
+
+        remaining = normalized[pos:]
+        if remaining and strict:
+            raise ValueError(
+                f"Text exceeds comb capacity {list(box_lengths)}: remaining {remaining!r}"
+            )
+        return lines
+
     words = normalized.split(" ")
-    lines: list[str] = []
+    lines = []
     line_idx = 0
     current = ""
     word_idx = 0

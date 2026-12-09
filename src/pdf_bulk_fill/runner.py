@@ -23,7 +23,11 @@ from pdf_bulk_fill.errors import (
     PreprocessError,
 )
 from pdf_bulk_fill.excel_loader import WorkbookStore
-from pdf_bulk_fill.pdf_form import apply_form_fields_to_page, expand_comb_groups
+from pdf_bulk_fill.pdf_form import (
+    RR_FORM_COMB_GROUPS,
+    apply_form_fields_to_page,
+    expand_comb_groups,
+)
 from pdf_bulk_fill.pdf_image_overlay import apply_image_overlays_to_page
 from pdf_bulk_fill.pdf_text_overlay import apply_text_overlays_to_page
 from pdf_bulk_fill.preprocess import apply_preprocess
@@ -39,11 +43,14 @@ from pdf_bulk_fill.template_parser import (
     DEFAULT_SETTINGS_SHEET,
     OverlayDefinition,
     RecordEntry,
+    TemplateSettings,
     apply_concat,
     get_required_source_files,
     load_overlay_definitions,
     load_record_list,
     load_template_settings,
+    parse_comb_leading_space,
+    parse_comb_wrap,
 )
 
 _UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')
@@ -190,6 +197,64 @@ def resolve_record_payload(
     return form_fields, text_overlays, image_overlays
 
 
+def extract_comb_field_options(
+    overlays: Sequence[OverlayDefinition],
+    settings: TemplateSettings | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Build per-field comb wrapping options combining ``Settings`` defaults and ``Overlay`` params.
+
+    Precedence: per-field ``Overlay`` ``Param`` > ``Settings`` sheet > Python API defaults
+    (``wrap_mode='continuous'``, ``leading_space_on_newline=False``).
+    """
+    default_wrap = (
+        parse_comb_wrap(settings.comb_wrap, context="Settings comb_wrap")
+        if settings and settings.comb_wrap is not None
+        else "continuous"
+    )
+    default_leading = (
+        parse_comb_leading_space(
+            settings.comb_leading_space, context="Settings comb_leading_space"
+        )
+        if settings and settings.comb_leading_space is not None
+        else False
+    )
+
+    options: dict[str, dict[str, Any]] = {
+        group_name: {
+            "wrap_mode": default_wrap,
+            "leading_space_on_newline": default_leading,
+        }
+        for group_name in RR_FORM_COMB_GROUPS
+    }
+
+    for overlay in overlays:
+        if overlay.content_type != "FormField" or overlay.is_concat:
+            continue
+        params = overlay.params or {}
+        field_name = str(params.get("Field", overlay.name))
+        entry = dict(
+            options.get(
+                field_name,
+                {
+                    "wrap_mode": default_wrap,
+                    "leading_space_on_newline": default_leading,
+                },
+            )
+        )
+        if "CombWrap" in params:
+            entry["wrap_mode"] = parse_comb_wrap(
+                params["CombWrap"], context=f"Field '{field_name}' CombWrap"
+            )
+        if "CombLeadingSpace" in params:
+            entry["leading_space_on_newline"] = parse_comb_leading_space(
+                params["CombLeadingSpace"],
+                context=f"Field '{field_name}' CombLeadingSpace",
+            )
+        options[field_name] = entry
+
+    return options
+
+
 def render_record_pdf(
     template_pdf: str | Path,
     output_pdf: str | Path,
@@ -203,6 +268,7 @@ def render_record_pdf(
     skip_missing_images: bool = False,
     strict_unknown_fields: bool = True,
     strict_maxlen: bool = True,
+    comb_options: Mapping[str, Mapping[str, Any]] | None = None,
     warnings_out: list[str] | None = None,
 ) -> Path:
     """Render a single output PDF combining images, coordinate text, and AcroForm fields."""
@@ -234,6 +300,7 @@ def render_record_pdf(
             expanded = expand_comb_groups(
                 form_fields,
                 strict=strict_maxlen,
+                field_options=comb_options,
                 warnings_out=warnings_out,
             )
             apply_form_fields_to_page(
@@ -296,6 +363,7 @@ def run_batch(
     records = load_record_list(tpl_path, sheet_name=record_sheet)
     overlays = load_overlay_definitions(tpl_path, sheet_name=overlay_sheet)
     tpl_settings = load_template_settings(tpl_path, sheet_name=settings_sheet)
+    comb_options = extract_comb_field_options(overlays, tpl_settings)
     required_files = get_required_source_files(overlays)
 
     effective_currency = (
@@ -456,6 +524,7 @@ def run_batch(
                     skip_missing_images=skip_missing_images,
                     strict_unknown_fields=strict_unknown_fields,
                     strict_maxlen=not allow_truncation,
+                    comb_options=comb_options,
                     warnings_out=record_warnings,
                 )
                 batch_written_paths.append(rendered_path)

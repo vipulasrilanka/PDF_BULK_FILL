@@ -121,12 +121,23 @@ def test_apply_preprocess_all_legacy_functions() -> None:
 
 def test_split_for_comb_rr_form_full_name() -> None:
     full_name = "don kamal bandara wickramasinghe mudiyanselage perera"
+    # Default continuous sequential box filling (no wasted trailing boxes)
     lines = split_for_comb(full_name, [22, 31, 31])
     assert len(lines) == 3
     assert all(len(line) <= cap for line, cap in zip(lines, [22, 31, 31]))
-    assert lines[0] == "DON KAMAL BANDARA"
-    assert lines[1] == "WICKRAMASINGHE MUDIYANSELAGE"
-    assert lines[2] == "PERERA"
+    assert lines == [
+        "DON KAMAL BANDARA WICK",
+        "RAMASINGHE MUDIYANSELAGE PERERA",
+        "",
+    ]
+
+    # Explicit legacy word-boundary wrapping mode remains supported
+    word_lines = split_for_comb(full_name, [22, 31, 31], wrap_mode="word")
+    assert word_lines == [
+        "DON KAMAL BANDARA",
+        "WICKRAMASINGHE MUDIYANSELAGE",
+        "PERERA",
+    ]
 
 
 def test_split_for_comb_initials_and_empty() -> None:
@@ -143,13 +154,19 @@ def test_split_for_comb_long_single_word_and_overflow() -> None:
     lines = split_for_comb("ABCDEFGHIJKLMNOPQRSTUVWXYZ", [10, 10, 10])
     assert lines == ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ"]
 
-    # Non-strict overflow truncates cleanly
+    # Non-strict overflow truncates cleanly in both continuous and word modes
     truncated = split_for_comb("ONE TWO THREE FOUR FIVE", [5, 5], strict=False)
-    assert truncated == ["ONE", "TWO"]
+    assert truncated == ["ONE T", "WO TH"]
+    truncated_word = split_for_comb(
+        "ONE TWO THREE FOUR FIVE", [5, 5], strict=False, wrap_mode="word"
+    )
+    assert truncated_word == ["ONE", "TWO"]
 
-    # Strict overflow raises ValueError
+    # Strict overflow raises ValueError in both modes
     with pytest.raises(ValueError, match="exceeds comb capacity"):
         split_for_comb("ONE TWO THREE FOUR FIVE", [5, 5], strict=True)
+    with pytest.raises(ValueError, match="exceeds comb capacity"):
+        split_for_comb("ONE TWO THREE FOUR FIVE", [5, 5], strict=True, wrap_mode="word")
 
     # Invalid box lengths
     with pytest.raises(ValueError, match="positive integers"):
