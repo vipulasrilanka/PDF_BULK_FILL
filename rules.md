@@ -13,17 +13,19 @@ These rules apply to all contributors and AI agents working on `PDF_BULK_FILL`.
 2. **Approval Required Before Implementation**: No ticket may be implemented until explicitly approved by the project owner (`vipulasrilanka`).
 3. **Update & Close**: Once implementation and tests pass, update the GitHub Issue with a summary of changes, test results, and code coverage percentage, then close the issue.
 
-## 3. Testing & Code Coverage Gate
+## 3. Testing, Coverage & Documentation Sync Gate
 - Every ticket **must** include corresponding automated test cases (`pytest`) covering happy paths, edge cases, and error handling.
 - **Minimum 80% code coverage** (`--cov-fail-under=80`) is strictly required.
+- Whenever CLI flags, `TEMPLATE.xlsx` tags/sheets, `Settings` keys, preprocessing functions, overlay options, or `session.json` fields are added or changed, **`docs/USER_GUIDE.md` must be updated in the same commit** (verified automatically by `tests/test_docs_sync.py`).
 - All tests must pass **before** any code is committed or pushed to GitHub.
 
 ## 4. Folder Organization
 ```text
 PDF_BULK_FILL/
 ├── rules.md                  # Common project & workflow rules
-├── README.md                 # Project overview & usage
+├── README.md                 # Project overview & quick start
 ├── docs/
+│   ├── USER_GUIDE.md         # Complete end-user & AI-readable reference manual
 │   └── REQUIREMENTS.md       # Brief functional & non-functional requirements
 ├── src/
 │   └── pdf_bulk_fill/        # Application source code

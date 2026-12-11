@@ -5,6 +5,8 @@ Excel-driven bulk PDF filler supporting:
 - **DocType-Matched Data-Driven & Static Image Overlays** (e.g., Old/New employee ID card front & back, company logos/stamps, EXIF orientation normalization, clockwise rotation, and aspect-preserving centering)
 - **Coordinate-Based Text Overlays** (full backward compatibility with legacy `TEMPLATE.xlsx`, encrypted `.xlsx` workbooks, `!<CONCAT>`, `SrinkToFit`, and CLDR/Babel `Decimal` currency & locale formatting)
 
+> **Full Manual (for Users & AI Assistants):** See **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** for the complete, self-contained specification of every CLI flag, `TEMPLATE.xlsx` sheet/tag, `Settings` option, preprocessing function signature, overlay engine default, `session.json` schema, and copy-paste recipes — no source-code inspection required.
+
 ## Quick Start
 
 ```bash
@@ -67,6 +69,7 @@ pytest -v
 All commits require passing tests with **≥ 80% code coverage** (enforced automatically by `pyproject.toml`).
 
 ## Documentation
-- [Project Rules](rules.md)
+- **[End-User & Reference Guide](docs/USER_GUIDE.md)** — Complete manual for humans & AI agents (CLI, `TEMPLATE.xlsx`, preprocessors, overlays, `session.json`, recipes, troubleshooting)
 - [Requirements](docs/REQUIREMENTS.md)
+- [Project Rules](rules.md)
 - [Project Board](https://github.com/users/vipulasrilanka/projects/2)
