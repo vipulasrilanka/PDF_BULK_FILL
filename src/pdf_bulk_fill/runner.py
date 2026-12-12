@@ -142,6 +142,8 @@ def resolve_record_payload(
     concat_targets: list[dict[str, Any]] = []
 
     for overlay in overlays:
+        if overlay.is_overflow:
+            continue
         if overlay.content_type == "Image":
             if "File" in overlay.content:
                 # Data-driven image: cell in source workbook contains <DocType=...><FileName=...>
@@ -255,6 +257,32 @@ def extract_comb_field_options(
     return options
 
 
+def extract_overflow_definitions(
+    overlays: Sequence[OverlayDefinition],
+) -> dict[str, dict[str, Any]]:
+    """Map target AcroForm field names to their ``!<OVERFLOW>`` continuation text overlay specs."""
+    target_field_by_name: dict[str, str] = {}
+    for overlay in overlays:
+        if overlay.content_type == "FormField" and not overlay.is_concat:
+            params = overlay.params or {}
+            target_field_by_name[overlay.name] = str(params.get("Field", overlay.name))
+
+    overflow_specs: dict[str, dict[str, Any]] = {}
+    for overlay in overlays:
+        if not overlay.is_overflow:
+            continue
+        target_name = overlay.overflow_target
+        if target_name is None or target_name not in target_field_by_name:
+            continue
+        field_name = target_field_by_name[target_name]
+        overflow_specs[field_name] = {
+            "name": overlay.name,
+            "param": overlay.params or {},
+            "preprocess": overlay.preprocess,
+        }
+    return overflow_specs
+
+
 def render_record_pdf(
     template_pdf: str | Path,
     output_pdf: str | Path,
@@ -262,6 +290,9 @@ def render_record_pdf(
     form_fields: Mapping[str, Any] | None = None,
     text_overlays: Sequence[Mapping[str, Any]] | None = None,
     image_overlays: Sequence[Mapping[str, Any]] | None = None,
+    overflow_specs: Mapping[str, Mapping[str, Any]] | None = None,
+    default_currency: str | None = None,
+    default_locale: str | None = None,
     page_index: int = 0,
     flatten: bool = False,
     image_base_dir: str | Path | None = None,
@@ -271,7 +302,7 @@ def render_record_pdf(
     comb_options: Mapping[str, Mapping[str, Any]] | None = None,
     warnings_out: list[str] | None = None,
 ) -> Path:
-    """Render a single output PDF combining images, coordinate text, and AcroForm fields."""
+    """Render a single output PDF combining images, coordinate text, AcroForm, and overflow overlays."""
     src_path = Path(template_pdf)
     if not src_path.exists():
         raise PdfRenderError(f"PDF template not found: {src_path}")
@@ -296,11 +327,16 @@ def render_record_pdf(
         if text_overlays:
             apply_text_overlays_to_page(page, text_overlays)
 
+        captured_overflows: dict[str, str] = {}
+        overflow_field_names = set(overflow_specs.keys()) if overflow_specs else None
+
         if form_fields:
             expanded = expand_comb_groups(
                 form_fields,
                 strict=strict_maxlen,
                 field_options=comb_options,
+                overflow_fields=overflow_field_names,
+                overflows_out=captured_overflows,
                 warnings_out=warnings_out,
             )
             apply_form_fields_to_page(
@@ -308,8 +344,37 @@ def render_record_pdf(
                 expanded,
                 strict_maxlen=strict_maxlen,
                 strict_unknown_fields=strict_unknown_fields,
+                overflow_fields=overflow_field_names,
+                overflows_out=captured_overflows,
                 warnings_out=warnings_out,
             )
+
+        if overflow_specs and captured_overflows:
+            overflow_overlays: list[dict[str, Any]] = []
+            for field_name, raw_overflow in captured_overflows.items():
+                spec = overflow_specs.get(field_name)
+                if not spec or not raw_overflow:
+                    continue
+                try:
+                    processed_overflow = apply_preprocess(
+                        raw_overflow,
+                        spec.get("preprocess"),
+                        default_currency=default_currency,
+                        default_locale=default_locale,
+                    )
+                except PreprocessError as exc:
+                    raise PreprocessError(
+                        f"Overflow mapping '{spec['name']}': {exc}"
+                    ) from exc
+                overflow_overlays.append(
+                    {
+                        "name": spec["name"],
+                        "string": processed_overflow,
+                        "param": spec.get("param") or {},
+                    }
+                )
+            if overflow_overlays:
+                apply_text_overlays_to_page(page, overflow_overlays)
 
         if flatten:
             doc.bake(annots=False, widgets=True)
@@ -364,6 +429,7 @@ def run_batch(
     overlays = load_overlay_definitions(tpl_path, sheet_name=overlay_sheet)
     tpl_settings = load_template_settings(tpl_path, sheet_name=settings_sheet)
     comb_options = extract_comb_field_options(overlays, tpl_settings)
+    overflow_specs = extract_overflow_definitions(overlays)
     required_files = get_required_source_files(overlays)
 
     effective_currency = (
@@ -518,6 +584,9 @@ def run_batch(
                     form_fields=form_fields,
                     text_overlays=text_overlays,
                     image_overlays=image_overlays,
+                    overflow_specs=overflow_specs,
+                    default_currency=effective_currency,
+                    default_locale=effective_locale,
                     page_index=page_index,
                     flatten=flatten,
                     image_base_dir=effective_image_dir,

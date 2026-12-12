@@ -33,7 +33,7 @@ COL_RECORD_INDEX = 0
 COL_RECORD_KEY = 1
 COL_RECORD_IDENTIFIER = 4
 
-SUPPORTED_CONTENT_TYPES = frozenset({"File", "Text", "FormField", "Image"})
+SUPPORTED_CONTENT_TYPES = frozenset({"File", "Text", "FormField", "Image", "Overflow"})
 
 # Keys whose values must remain literal strings (preserving precision, leading zeros, etc.)
 _LITERAL_STRING_KEYS = frozenset(
@@ -53,12 +53,24 @@ _LITERAL_STRING_KEYS = frozenset(
         "InputLocale",
         "CombWrap",
         "CombLeadingSpace",
+        "Align",
     }
 )
 
 VALID_COMB_WRAP_MODES = frozenset({"continuous", "word"})
+VALID_TEXT_ALIGNS = frozenset({"left", "center", "right"})
 _TRUE_TOKENS = frozenset({"true", "yes", "1", "on"})
 _FALSE_TOKENS = frozenset({"false", "no", "0", "off"})
+
+
+def parse_text_align(value: Any, *, context: str = "Align") -> str:
+    """Validate and normalize a horizontal text ``Align`` value (``'left'``, ``'center'``, ``'right'``)."""
+    normalized = "" if value is None else str(value).strip().lower()
+    if normalized not in VALID_TEXT_ALIGNS:
+        raise TemplateParseError(
+            f"Invalid {context} value {value!r}; expected 'left', 'center', or 'right'."
+        )
+    return normalized
 
 
 def parse_comb_wrap(value: Any, *, context: str = "CombWrap") -> str:
@@ -89,6 +101,17 @@ def parse_comb_leading_space(value: Any, *, context: str = "CombLeadingSpace") -
 _KV_PATTERN = re.compile(r"<([^=<>]+)=([^<>]*)>")
 _FUNC_PATTERN = re.compile(r"^(\w+)\((.*)\)$")
 _CONCAT_PATTERN = re.compile(r"^!<CONCAT><(.+)>$")
+_OVERFLOW_PATTERN = re.compile(r"^!<OVERFLOW><(.+)>$")
+
+
+def parse_overflow_target(overflow_name: str) -> str:
+    """Extract and validate ``TargetName`` from an ``!<OVERFLOW><TargetName>`` directive."""
+    match = _OVERFLOW_PATTERN.match(overflow_name)
+    if not match or not match.group(1).strip():
+        raise TemplateParseError(
+            f"Invalid overflow directive {overflow_name!r}; expected '!<OVERFLOW><TargetName>'."
+        )
+    return match.group(1).strip()
 
 
 @dataclass(frozen=True)
@@ -122,6 +145,16 @@ class OverlayDefinition:
     @property
     def is_concat(self) -> bool:
         return self.name.startswith("!<CONCAT>")
+
+    @property
+    def is_overflow(self) -> bool:
+        return self.name.startswith("!<OVERFLOW>")
+
+    @property
+    def overflow_target(self) -> str | None:
+        if not self.is_overflow:
+            return None
+        return parse_overflow_target(self.name)
 
     @property
     def content_type(self) -> str:
@@ -247,6 +280,8 @@ def load_overlay_definitions(
             )
         sheet = wb[sheet_name]
         overlays: list[OverlayDefinition] = []
+        seen_overlays: dict[str, OverlayDefinition] = {}
+        seen_overflow_targets: set[str] = set()
 
         for row in sheet.iter_rows(values_only=True):
             if not row or row[COL_OVERLAY_INDEX] is None:
@@ -299,16 +334,58 @@ def load_overlay_definitions(
                         parsed_params["CombLeadingSpace"],
                         context=f"Overlay index {row_index} ('{name}') CombLeadingSpace",
                     )
+                if "Align" in parsed_params:
+                    parsed_params["Align"] = parse_text_align(
+                        parsed_params["Align"],
+                        context=f"Overlay index {row_index} ('{name}') Align",
+                    )
 
-            overlays.append(
-                OverlayDefinition(
-                    index=int(row_index),
-                    name=name,
-                    content=content,
-                    params=parsed_params,
-                    preprocess=parse_kv_pairs(raw_preproc),
+            is_overflow_name = name.startswith("!<OVERFLOW>")
+            if is_overflow_name:
+                target_name = parse_overflow_target(name)
+                if content_type != "Overflow":
+                    raise TemplateParseError(
+                        f"Overflow directive '{name}' at Overlay index {row_index} must use "
+                        f"<Type=Overflow> (got '{content_type}')."
+                    )
+                target_overlay = seen_overlays.get(target_name)
+                if target_overlay is None:
+                    raise TemplateParseError(
+                        f"Overflow target '{target_name}' at Overlay index {row_index} was not "
+                        "found in previously defined overlays."
+                    )
+                if target_overlay.content_type != "FormField":
+                    raise TemplateParseError(
+                        f"Overflow target '{target_name}' at Overlay index {row_index} must be "
+                        f"a FormField overlay (got '{target_overlay.content_type}')."
+                    )
+                if target_name in seen_overflow_targets:
+                    raise TemplateParseError(
+                        f"Duplicate !<OVERFLOW> directive for target '{target_name}' at "
+                        f"Overlay index {row_index}."
+                    )
+                if not parsed_params or "X" not in parsed_params or "Y" not in parsed_params:
+                    raise TemplateParseError(
+                        f"Overflow overlay '{name}' at Overlay index {row_index} must specify "
+                        "both 'X' and 'Y' coordinates in Param."
+                    )
+                seen_overflow_targets.add(target_name)
+            elif content_type == "Overflow":
+                raise TemplateParseError(
+                    f"Overlay at index {row_index} with <Type=Overflow> must use name "
+                    f"'!<OVERFLOW><TargetName>' (got {name!r})."
                 )
+
+            overlay_def = OverlayDefinition(
+                index=int(row_index),
+                name=name,
+                content=content,
+                params=parsed_params,
+                preprocess=parse_kv_pairs(raw_preproc),
             )
+            overlays.append(overlay_def)
+            if not overlay_def.is_concat and not overlay_def.is_overflow:
+                seen_overlays[name] = overlay_def
         return overlays
     finally:
         wb.close()

@@ -18,6 +18,7 @@ from pdf_bulk_fill.template_parser import (
     DEFAULT_SETTINGS_SHEET,
     SUPPORTED_CONTENT_TYPES,
     VALID_COMB_WRAP_MODES,
+    VALID_TEXT_ALIGNS,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -81,10 +82,15 @@ def test_user_guide_documents_template_sheets_types_and_settings() -> None:
     for wrap_mode in sorted(VALID_COMB_WRAP_MODES):
         assert wrap_mode in guide, f"CombWrap mode '{wrap_mode}' missing from docs/USER_GUIDE.md"
 
+    for align_mode in sorted(VALID_TEXT_ALIGNS):
+        assert align_mode in guide, f"Align mode '{align_mode}' missing from docs/USER_GUIDE.md"
+
     for settings_key in ("Currency", "InputLocale", "CombWrap", "CombLeadingSpace"):
         assert settings_key in guide, f"Settings key '{settings_key}' missing from docs/USER_GUIDE.md"
 
     assert "!<CONCAT>" in guide, "!<CONCAT> directive missing from docs/USER_GUIDE.md"
+    assert "!<OVERFLOW>" in guide, "!<OVERFLOW> directive missing from docs/USER_GUIDE.md"
+    assert "Align" in guide, "Align parameter missing from docs/USER_GUIDE.md"
     assert "SrinkToFit" in guide and "ShrinkToFit" in guide
 
 

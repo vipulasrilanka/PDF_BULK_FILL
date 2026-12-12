@@ -12,7 +12,8 @@
    - [4.1 `Data` Sheet](#41-data-sheet-record-list)
    - [4.2 `Overlay` Sheet & `<key=value>` Grammar](#42-overlay-sheet--keyvalue-grammar)
    - [4.3 `!<CONCAT><TargetName>` Directive](#43-concattargetname-directive)
-   - [4.4 Optional `Settings` Sheet & Precedence Rules](#44-optional-settings-sheet--precedence-rules)
+   - [4.4 `!<OVERFLOW><TargetName>` Directive (Truncated Box Continuation)](#44-overflowtargetname-directive-truncated-box-continuation)
+   - [4.5 Optional `Settings` Sheet & Precedence Rules](#45-optional-settings-sheet--precedence-rules)
 5. [Preprocessing Functions Reference (`PreProcess` Column)](#5-preprocessing-functions-reference-preprocess-column)
    - [5.1 `changeTextCase`](#51-changetextcase)
    - [5.2 `FormatNameWithInitials`](#52-formatnamewithinitials)
@@ -55,7 +56,8 @@ For each record on the selected PDF page (`--page`, default `0`), overlays execu
 1. **Image overlays** (`Type=Image`)
 2. **Coordinate text overlays** (`Type=File`, `Type=Text`)
 3. **AcroForm fields & checkboxes** (`Type=FormField`)
-4. **Optional flattening** (`--flatten` bakes AcroForm widgets into static page content so they display identically in every viewer and printer)
+4. **Overflow continuation text overlays** (`!<OVERFLOW><TargetName>`, `Type=Overflow`) — drawn only for fields that exceeded `MaxLen` / comb-group capacity
+5. **Optional flattening** (`--flatten` bakes AcroForm widgets into static page content so they display identically in every viewer and printer)
 
 ---
 
@@ -166,7 +168,7 @@ Defines every field, text overlay, concatenation, and image slot mapped onto the
   `<Type=FormField><File=employees.xlsx><Sheet=Employees><PrimaryKey=A><Value=G>`
 - Empty cells or literal `None` parse as `None`.
 - Values for **literal-string keys** are always preserved as trimmed strings (preserving leading zeros and precision):
-  `Text`, `FileName`, `DocType`, `Field`, `PrimaryKey`, `PrimeryKey`, `Sheet`, `File`, `Value`, `Location`, `Currency`, `Locale`, `InputLocale`, `CombWrap`, `CombLeadingSpace`.
+  `Text`, `FileName`, `DocType`, `Field`, `PrimaryKey`, `PrimeryKey`, `Sheet`, `File`, `Value`, `Location`, `Currency`, `Locale`, `InputLocale`, `CombWrap`, `CombLeadingSpace`, `Align`.
 - Values for all other keys are auto-converted to `int` or `float` when numeric, or parsed as a function call when matching `FuncName(arg1, arg2, ...)`.
 - Legacy typo `<PrimeryKey=...>` is automatically accepted as an alias for `<PrimaryKey=...>`.
 
@@ -178,6 +180,7 @@ Defines every field, text overlay, concatenation, and image slot mapped onto the
 | `Image` | Place a data-driven or constant/static image inside a box. | Data-driven: `<File=...><Sheet=...><PrimaryKey=COL><Value=COL>` **or** constant/static: `<FileName=...>` (plus optional `<Location=...>`, `<Rotation=...>`, `<KeepAspect=...>`) |
 | `File` | Coordinate-based text overlay sourced from an external `.xlsx` file. | `<File=...><Sheet=...><PrimaryKey=COL><Value=COL>` |
 | `Text` | Coordinate-based text overlay using static literal text. | `<Text=...>` |
+| `Overflow` | Coordinate-based text overlay receiving truncated remainder characters from a previously defined `FormField` (requires `Name = !<OVERFLOW><TargetName>`). | `<Type=Overflow>` (plus `X`, `Y`, and optional `Origin`/`Align`/`Font`/`FontSize`/`LineSpace`/`Function=SrinkToFit(...)` in `Param`) |
 
 *Note on Excel lookups:* `PrimaryKey` and `Value` take Excel column letters (e.g., `A`, `G`, `AA`). Source sheets are indexed starting at **row 2** (row 1 is treated as headers). If a primary key is missing in the source sheet, that record fails with `ExcelLoadError`. Empty cells return `""` without failing.
 
@@ -202,7 +205,34 @@ To concatenate multiple columns or literal separators into a single text overlay
 
 ---
 
-### 4.4 Optional `Settings` Sheet & Precedence Rules
+### 4.4 `!<OVERFLOW><TargetName>` Directive (Truncated Box Continuation)
+
+Fixed-box AcroForm fields (like 27-box `Email` or multi-line `FullName` `[22, 31, 31]`) enforce hard `MaxLen` box limits and cannot shrink font size inside the comb boxes. To automatically print any truncated trailing characters in a dedicated continuation area on the PDF (for example, right above the right edge of the `Email` boxes or inside a remarks area):
+
+1. Define the `Type=FormField` row first (`Name = TargetName`).
+2. Add a companion row below it with:
+   - **`Name`:** `!<OVERFLOW><TargetName>`
+   - **`Content`:** `<Type=Overflow>`
+   - **`Param`:** Full coordinate text-overlay parameters (`X`, `Y`, `Origin`, `Align`, `Font`, `FontSize`, `LineSpace`, and optional `Function=SrinkToFit(maxWidth, maxLines[, firstLineIndent])` / `ShrinkToFit(...)` — see Section 6.3).
+   - **`PreProcess`:** Optional preprocessor applied to the overflow remainder (e.g., `changeTextCase`, `AddSpace`).
+
+**Example (`RR-Form_TEMPLATE.xlsx` — `Email` overflow above the right edge of the `Email` comb box without colliding with `Mobile No.`):**
+
+| Index | Name | Content | Param | PreProcess |
+| :---: | :--- | :--- | :--- | :--- |
+| 9 | `Email` | `<Type=FormField><File=employees.xlsx><Sheet=Employees><PrimaryKey=A><Value=J>` | `<Field=Email>` | `<Function=changeTextCase(text, lower)>` |
+| 10 | `!<OVERFLOW><Email>` | `<Type=Overflow>` | `<X=280><Y=650><Origin=top-left><Align=right><Font=Helvetica><FontSize=13.5><Function=SrinkToFit(279, 1)>` | |
+
+**How it behaves:**
+- **When the value fits inside the box:** Nothing is drawn and no warning is emitted.
+- **When the value overflows:** The first `MaxLen` characters (or full comb-group capacity, in either `continuous` or `word` mode) fill the AcroForm boxes, and the exact remainder is drawn at the `!<OVERFLOW>` coordinates using all normal text-overlay features (font, alignment, max width, max lines, shrink-to-fit).
+- **Strict-mode validation (no `--allow-truncation` needed):** Because zero data is lost when an explicit `!<OVERFLOW>` handler is configured, the record **succeeds in default strict mode** and emits an informational `[WARN]` (`Routed field 'Email' overflow (...) to overflow overlay.`). Any other `FormField` *without* a `!<OVERFLOW>` row still fails fast on overflow unless `--allow-truncation` is passed.
+- **Template validation rules (`TemplateParseError`):** `TargetName` must match a previously defined `Type=FormField` row, duplicates for the same target are rejected, `<Type=Overflow>` must pair with `!<OVERFLOW><TargetName>`, and both `X` and `Y` are required in `Param`.
+- **Overflow box still too small:** If `!<OVERFLOW>` specifies `SrinkToFit(...)` and the remainder cannot fit even at `6.0pt`, the record fails with `PdfRenderError`.
+
+---
+
+### 4.5 Optional `Settings` Sheet & Precedence Rules
 
 Add an optional sheet named **`Settings`** to `TEMPLATE.xlsx` with **Column A = setting name** (case-insensitive) and **Column B = value**:
 
@@ -375,9 +405,11 @@ Populates native PDF widgets on `--page` by exact field name.
 | `Internet` | Checkbox | — | Checked when truthy |
 | `SMS` | Checkbox | — | Checked when truthy |
 
-#### Strict Length & Unknown-Field Validation
+#### Strict Length, Overflow Routing & Unknown-Field Validation
 - **Unknown field names:** Always raise `PdfRenderError` listing available field names in the PDF.
-- **Overlength values (`len > MaxLen` or comb-group overflow):** Fail the record with `PdfRenderError` by default. Pass `--allow-truncation` to truncate to `MaxLen` / total comb capacity and emit a `[WARN]` line.
+- **Overlength values (`len > MaxLen` or comb-group overflow):**
+  - If a matching **`!<OVERFLOW><TargetName>`** row is configured in `TEMPLATE.xlsx`, the truncated remainder is drawn in that continuation overlay and the record **succeeds without `--allow-truncation`** (logging an audit `[WARN]`).
+  - Otherwise, the record fails with `PdfRenderError` by default; pass `--allow-truncation` to drop excess characters and emit a `[WARN]`.
 
 #### Checkbox Values (Case-Insensitive)
 - **Checked (truthy):** Python `True`, any non-zero number, or string in `1`, `yes`, `y`, `true`, `on`, `x`, `✓`, `√`.
@@ -431,6 +463,7 @@ Draws plain text directly onto the PDF page at explicit coordinates (automatical
 | :--- | :---: | :--- | :--- |
 | `X`, `Y` | Yes | — | Baseline coordinates in `pt` (default), `mm`, or `in` (e.g., `<X=20mm><Y=1.5in>`). |
 | `Origin` | No | `bottom-left` | `bottom-left` (`Y` upward from bottom edge) or `top-left` (`Y` downward from top edge). |
+| `Align` | No | `left` | Horizontal alignment: `left`, `center`, or `right` (case-insensitive). Without `SrinkToFit`, `X` is the anchor point (`left` starts at `X`, `center` centers on `X`, `right` ends flush at `X`). With `SrinkToFit(maxWidth, ...)`, aligns each wrapped line inside `[X, X + maxWidth]`. Invalid values raise `TemplateParseError` / `PdfRenderError`. |
 | `Font` | No | `Helvetica` | Any Base-14 PDF font name or code (case-insensitive; unknown names fall back to `Helvetica`): `Helvetica` (`helv`), `Helvetica-Bold` (`hebo`), `Helvetica-Oblique` / `Helvetica-Italic` (`heit`), `Helvetica-BoldOblique` (`hebi`), `Times-Roman` / `Times` (`tiro`), `Times-Bold` (`tibo`), `Times-Italic` (`tiit`), `Times-BoldItalic` (`tibi`), `Courier` (`cour`), `Courier-Bold` (`cobo`), `Courier-Oblique` (`coit`), `Courier-BoldOblique` (`cobi`). |
 | `FontSize` | No | `12.0` | Font size in points. |
 | `LineSpace` | No | `1.2X` | Distance between wrapped baselines: multiplier string (e.g., `1.2X`, `1.5X`) or fixed measure (`14`, `5mm`, `0.2in`). |
@@ -523,6 +556,7 @@ Both **`camelCase`** (legacy-compatible, written by `--save-session`) and **`sna
      - `FullName`: `Param` = `<Field=FullName><CombWrap=continuous><CombLeadingSpace=False>`, `PreProcess` = `<Function=changeTextCase(text, UPPER)>`
      - `NameWithInitials`: `Param` = `<Field=NameWithInitials><CombWrap=continuous><CombLeadingSpace=False>`, `PreProcess` = `<Function=FormatNameWithInitials(text)>`
      - `Email`: `Param` = `<Field=Email>`, `PreProcess` = `<Function=changeTextCase(text, lower)>`
+     - `!<OVERFLOW><Email>`: `Content` = `<Type=Overflow>`, `Param` = `<X=280><Y=650><Origin=top-left><Align=right><Font=Helvetica><FontSize=13.5><Function=SrinkToFit(279, 1)>` (automatically draws any >27-char email tail cleanly above the right edge of `Email`)
      - `IDFront_old` / `IDBack_old` (`<DocType=OLD>`) and `IDFront_new` / `IDBack_new` (`<DocType=NEW>`)
 
 3. **Run:**
@@ -571,7 +605,7 @@ pdf-bulk-fill --session sample_session.json --no-flatten
 
 | Error / Warning | Cause | Fix |
 | :--- | :--- | :--- |
-| `Value for field 'Email' (30 chars) exceeds MaxLen of 27.` | Email (or other AcroForm field) is longer than the PDF comb boxes. | Shorten the value in Excel, or pass `--allow-truncation` to truncate with `[WARN]`. |
+| `Value for field 'Email' (30 chars) exceeds MaxLen of 27.` | Email (or other AcroForm field) is longer than the PDF comb boxes and no `!<OVERFLOW>` handler is configured. | Add a `!<OVERFLOW><Email>` continuation row in `TEMPLATE.xlsx` (included by default in `RR-Form_TEMPLATE.xlsx`), shorten the value in Excel, or pass `--allow-truncation`. |
 | `Value for field 'FullName' exceeds comb box capacity [22, 31, 31]` | Total characters exceed all comb boxes in the group. | Check `<CombWrap=continuous>` (packs tighter than `word`), shorten input, or pass `--allow-truncation`. |
 | `Unknown PDF form field(s): ... Available fields: ...` | `<Field=...>` or `Overlay.Name` does not match an actual AcroForm widget name on `--page`. | Inspect exact names using `list_form_fields("your.pdf")` and fix `TEMPLATE.xlsx`. |
 | `Invalid checkbox value: ...` | Checkbox source cell contains text outside the truthy/falsy sets. | Use `Yes`/`No`, `True`/`False`, `1`/`0`, or empty cell. |

@@ -240,7 +240,7 @@ def apply_preprocess(
     return text_str
 
 
-def split_for_comb(
+def split_for_comb_with_overflow(
     text: str,
     box_lengths: Sequence[int],
     *,
@@ -248,29 +248,12 @@ def split_for_comb(
     strict: bool = False,
     wrap_mode: str = "continuous",
     leading_space_on_newline: bool = False,
-) -> list[str]:
-    """Split text across multiple fixed-box comb lines (e.g., [22, 31, 31]).
+) -> tuple[list[str], str]:
+    """Split text across multiple fixed-box comb lines and also return any overflow remainder.
 
-    Supports two wrapping modes:
-    - ``"continuous"`` (default): fills comb boxes sequentially in order with a single
-      empty box between words, continuing straight into the next line when a word
-      crosses a line boundary. When ``leading_space_on_newline=False`` (default), a
-      word-separator space landing at box 1 of a new line is consumed so new lines
-      never begin with an empty box, and trailing spaces at line ends are trimmed.
-      When ``leading_space_on_newline=True``, that separator space is kept in box 1
-      of the new line.
-    - ``"word"``: packs whole words cleanly at word boundaries where possible; only
-      splits a single word when it exceeds an entire line's box count.
-
-    Args:
-        text: Input string to split.
-        box_lengths: Sequence of positive box counts per line.
-        uppercase: If True, converts text to uppercase (block letters).
-        strict: If True, raises ValueError when text exceeds total box capacity;
-            otherwise truncates cleanly at the end of the final line.
-        wrap_mode: ``"continuous"`` (default) or ``"word"``.
-        leading_space_on_newline: Whether to retain a separator space at box 1 of a
-            new line in ``"continuous"`` mode (default ``False``).
+    Returns ``(lines, overflow_text)`` where ``overflow_text`` is ``""`` when the entire
+    text fits within ``box_lengths``. When ``strict=True``, raises ``ValueError`` instead
+    of returning non-empty overflow text.
     """
     if not box_lengths or any(length <= 0 for length in box_lengths):
         raise ValueError("box_lengths must contain positive integers.")
@@ -286,7 +269,7 @@ def split_for_comb(
         normalized = normalized.upper()
 
     if not normalized:
-        return [""] * len(box_lengths)
+        return [""] * len(box_lengths), ""
 
     if mode == "continuous":
         lines: list[str] = []
@@ -313,7 +296,8 @@ def split_for_comb(
             raise ValueError(
                 f"Text exceeds comb capacity {list(box_lengths)}: remaining {remaining!r}"
             )
-        return lines
+        overflow_text = remaining.lstrip(" ") if remaining else ""
+        return lines, overflow_text
 
     words = normalized.split(" ")
     lines = []
@@ -348,16 +332,60 @@ def split_for_comb(
         lines.append(current)
         line_idx += 1
 
-    # Check for leftover words (overflow)
+    overflow_text = ""
     if word_idx < len(words):
         if strict:
             raise ValueError(
                 f"Text exceeds comb capacity {list(box_lengths)}: remaining {words[word_idx:]!r}"
             )
+        overflow_text = " ".join(words[word_idx:])
 
     while len(lines) < len(box_lengths):
         lines.append("")
 
+    return lines, overflow_text
+
+
+def split_for_comb(
+    text: str,
+    box_lengths: Sequence[int],
+    *,
+    uppercase: bool = True,
+    strict: bool = False,
+    wrap_mode: str = "continuous",
+    leading_space_on_newline: bool = False,
+) -> list[str]:
+    """Split text across multiple fixed-box comb lines (e.g., [22, 31, 31]).
+
+    Supports two wrapping modes:
+    - ``"continuous"`` (default): fills comb boxes sequentially in order with a single
+      empty box between words, continuing straight into the next line when a word
+      crosses a line boundary. When ``leading_space_on_newline=False`` (default), a
+      word-separator space landing at box 1 of a new line is consumed so new lines
+      never begin with an empty box, and trailing spaces at line ends are trimmed.
+      When ``leading_space_on_newline=True``, that separator space is kept in box 1
+      of the new line.
+    - ``"word"``: packs whole words cleanly at word boundaries where possible; only
+      splits a single word when it exceeds an entire line's box count.
+
+    Args:
+        text: Input string to split.
+        box_lengths: Sequence of positive box counts per line.
+        uppercase: If True, converts text to uppercase (block letters).
+        strict: If True, raises ValueError when text exceeds total box capacity;
+            otherwise truncates cleanly at the end of the final line.
+        wrap_mode: ``"continuous"`` (default) or ``"word"``.
+        leading_space_on_newline: Whether to retain a separator space at box 1 of a
+            new line in ``"continuous"`` mode (default ``False``).
+    """
+    lines, _overflow = split_for_comb_with_overflow(
+        text,
+        box_lengths,
+        uppercase=uppercase,
+        strict=strict,
+        wrap_mode=wrap_mode,
+        leading_space_on_newline=leading_space_on_newline,
+    )
     return lines
 
 

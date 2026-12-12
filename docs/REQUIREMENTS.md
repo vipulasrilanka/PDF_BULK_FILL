@@ -17,7 +17,7 @@ Build a clean, extensible Python application to bulk-fill PDF documents from Exc
 - Index loaded sheets once in memory for fast batch lookups.
 
 ### FR-2: Template Parsing & Text Preprocessing
-- Preserve compatibility with `<key=value>` template definitions, immediate text values, and `!<CONCAT><TargetName>` concatenation.
+- Preserve compatibility with `<key=value>` template definitions, immediate text values, `!<CONCAT><TargetName>` concatenation, and `!<OVERFLOW><TargetName>` (`<Type=Overflow>`) continuation overlays for truncated `FormField` values.
 - Support all preprocessors:
   - `changeTextCase` (`UPPER`, `lower`, `Title`)
   - `FormatNameWithInitials` (removes `.` punctuation, separates each initial and surname word with a single space, collapses extra whitespace, and applies optional case `UPPER` default, `lower`, `Title`, or `keep` — e.g., `J.S.DOE` → `J S DOE`)
@@ -39,7 +39,9 @@ Build a clean, extensible Python application to bulk-fill PDF documents from Exc
   - `Name INI1` (20), `Name INI 2` (31)
   - `Mobile` (10), `Email` (27; lowercase in `RR-Form_TEMPLATE.xlsx` via `changeTextCase(text, lower)`)
   - `Internet` (checkbox), `SMS` (checkbox)
-- Enforce strict `MaxLen` and comb-group capacity validation by default (failing overlength records), with opt-in truncation and warnings via `--allow-truncation`.
+- Enforce strict `MaxLen` and comb-group capacity validation by default (failing overlength records), with two opt-in handling paths:
+  - Per-field **`!<OVERFLOW><TargetName>`** (`<Type=Overflow>`) continuation text overlays in `TEMPLATE.xlsx`, which route truncated remainder characters to explicit coordinates using all coordinate text-overlay features (`X`, `Y`, `Origin`, `Align`, `Font`, `FontSize`, `LineSpace`, `SrinkToFit`) and succeed in strict mode with an audit warning (zero data lost).
+  - Global `--allow-truncation` to drop excess characters with warnings when no `!<OVERFLOW>` overlay is configured.
 - Render crisp appearances so every character sits centered inside its box across macOS Preview, Adobe Acrobat, web browsers, and printing.
 - Support both editable and flattened (print-ready) PDF output modes.
 
@@ -56,7 +58,7 @@ Build a clean, extensible Python application to bulk-fill PDF documents from Exc
 ### FR-5: Legacy Coordinate-Based Text Overlays
 - Support drawing text at explicit `(X, Y)` coordinates with `pt`, `mm`, and `in` units.
 - Automatically detect each PDF template's actual page dimensions (A4, Letter, Legal, etc.).
-- Support `Font`, `FontSize`, `LineSpace`, and `SrinkToFit` (word-wrap + font-size reduction within max width/lines and optional first-line indent).
+- Support `Font`, `FontSize`, `LineSpace`, horizontal `Align` (`left` default, `center`, `right`), and `SrinkToFit` / `ShrinkToFit` (word-wrap + font-size reduction within max width/lines and optional first-line indent).
 
 ### FR-6: Batch Execution, Session Persistence & UI
 - Support both interactive GUI mode (Tkinter file pickers & password prompt) and headless CLI mode (`session.json` / CLI arguments including `--flatten`, `--allow-truncation`, `--skip-missing-images`, `--currency`, `--input-locale`, and `--save-session`).

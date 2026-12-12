@@ -18,6 +18,8 @@ DEFAULT_FONT = "Helvetica"
 DEFAULT_FONT_SIZE = 12.0
 DEFAULT_LINE_SPACE_FACTOR = 1.2
 MIN_SHRINK_FONT_SIZE = 6.0
+DEFAULT_ALIGN = "left"
+VALID_ALIGNS = frozenset({"left", "center", "right"})
 
 _FONT_MAP: dict[str, str] = {
     "helvetica": "helv",
@@ -215,7 +217,20 @@ def apply_text_overlays_to_page(
         line_space_spec = params.get("LineSpace")
         func = params.get("Function")
 
+        raw_align = params.get("Align")
+        align = (
+            DEFAULT_ALIGN
+            if raw_align is None or not str(raw_align).strip()
+            else str(raw_align).strip().lower()
+        )
+        if align not in VALID_ALIGNS:
+            raise PdfRenderError(
+                f"Invalid Align value {raw_align!r} for overlay {overlay.get('name')!r}; "
+                "expected 'left', 'center', or 'right'."
+            )
+
         text = "" if overlay.get("string") is None else str(overlay.get("string"))
+        box_width: float | None = None
 
         if isinstance(func, Mapping) and func.get("name") in ("SrinkToFit", "ShrinkToFit"):
             max_width = measure_to_points(func.get("param1"))
@@ -230,6 +245,7 @@ def apply_text_overlays_to_page(
                 max_lines=max_lines,
                 first_line_indent=indent,
             )
+            box_width = max_width
         else:
             lines = [RenderedLine(text=text, x_offset=0.0, font_size=font_size)]
 
@@ -237,8 +253,25 @@ def apply_text_overlays_to_page(
         for idx, line in enumerate(lines):
             if idx > 0:
                 cursor_y += resolve_line_height(line.font_size, line_space_spec)
+            if align == "left":
+                draw_x = x_pt + line.x_offset
+            else:
+                line_w = pymupdf.get_text_length(
+                    line.text, fontname=font_code, fontsize=line.font_size
+                )
+                if box_width is not None:
+                    if align == "center":
+                        avail_w = box_width - line.x_offset
+                        draw_x = x_pt + line.x_offset + max(0.0, (avail_w - line_w) / 2.0)
+                    else:  # right
+                        draw_x = x_pt + box_width - line_w
+                else:
+                    if align == "center":
+                        draw_x = x_pt - line_w / 2.0
+                    else:  # right
+                        draw_x = x_pt - line_w
             page.insert_text(
-                pymupdf.Point(x_pt + line.x_offset, cursor_y),
+                pymupdf.Point(draw_x, cursor_y),
                 line.text,
                 fontname=font_code,
                 fontsize=line.font_size,

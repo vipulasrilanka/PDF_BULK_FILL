@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import pymupdf
 
 from pdf_bulk_fill.errors import PdfRenderError
-from pdf_bulk_fill.preprocess import split_for_comb
+from pdf_bulk_fill.preprocess import split_for_comb_with_overflow
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ def expand_comb_groups(
     wrap_mode: str = "continuous",
     leading_space_on_newline: bool = False,
     field_options: Mapping[str, Mapping[str, Any]] | None = None,
+    overflow_fields: AbstractSet[str] | None = None,
+    overflows_out: dict[str, str] | None = None,
     warnings_out: list[str] | None = None,
 ) -> dict[str, Any]:
     """Expand high-level multi-line keys (e.g. ``FullName``) into individual comb fields."""
@@ -59,8 +62,9 @@ def expand_comb_groups(
             eff_wrap = opts.get("wrap_mode", wrap_mode)
             eff_leading = opts.get("leading_space_on_newline", leading_space_on_newline)
             text_val = "" if value is None else str(value)
+            has_overflow_handler = bool(overflow_fields and key in overflow_fields)
             try:
-                lines = split_for_comb(
+                lines, _ = split_for_comb_with_overflow(
                     text_val,
                     box_lengths,
                     uppercase=uppercase,
@@ -69,12 +73,12 @@ def expand_comb_groups(
                     leading_space_on_newline=eff_leading,
                 )
             except ValueError as exc:
-                if strict:
+                if strict and not has_overflow_handler:
                     raise PdfRenderError(
                         f"Value for field '{key}' exceeds comb box capacity "
                         f"{list(box_lengths)} ({sum(box_lengths)} max chars): {exc}"
                     ) from exc
-                lines = split_for_comb(
+                lines, overflow_text = split_for_comb_with_overflow(
                     text_val,
                     box_lengths,
                     uppercase=uppercase,
@@ -82,10 +86,18 @@ def expand_comb_groups(
                     wrap_mode=eff_wrap,
                     leading_space_on_newline=eff_leading,
                 )
-                msg = (
-                    f"Truncated comb group '{key}' to fit capacity "
-                    f"{list(box_lengths)} ({sum(box_lengths)} max chars): {exc}"
-                )
+                if overflows_out is not None and overflow_text:
+                    overflows_out[key] = overflow_text
+                if has_overflow_handler:
+                    msg = (
+                        f"Routed comb group '{key}' overflow ({len(overflow_text)} chars: "
+                        f"{overflow_text!r}) to overflow overlay."
+                    )
+                else:
+                    msg = (
+                        f"Truncated comb group '{key}' to fit capacity "
+                        f"{list(box_lengths)} ({sum(box_lengths)} max chars): {exc}"
+                    )
                 logger.warning(msg)
                 if warnings_out is not None:
                     warnings_out.append(msg)
@@ -139,6 +151,8 @@ def apply_form_fields_to_page(
     *,
     strict_maxlen: bool = False,
     strict_unknown_fields: bool = False,
+    overflow_fields: AbstractSet[str] | None = None,
+    overflows_out: dict[str, str] | None = None,
     warnings_out: list[str] | None = None,
 ) -> dict[str, Any]:
     """Populate AcroForm widgets on an open PyMuPDF page in place.
@@ -175,17 +189,27 @@ def apply_form_fields_to_page(
             text_val = "" if raw_val is None else str(raw_val)
             max_len = widget.text_maxlen
             if max_len and len(text_val) > max_len:
-                if strict_maxlen:
+                has_overflow_handler = bool(overflow_fields and name in overflow_fields)
+                if strict_maxlen and not has_overflow_handler:
                     raise PdfRenderError(
                         f"Value for field '{name}' ({len(text_val)} chars) exceeds "
                         f"MaxLen of {max_len}."
                     )
                 original_len = len(text_val)
+                overflow_text = text_val[max_len:]
                 text_val = text_val[:max_len]
-                msg = (
-                    f"Truncated field '{name}' from {original_len} to {max_len} chars "
-                    f"(saved as {text_val!r})."
-                )
+                if overflows_out is not None and overflow_text:
+                    overflows_out[name] = overflow_text
+                if has_overflow_handler:
+                    msg = (
+                        f"Routed field '{name}' overflow ({len(overflow_text)} chars: "
+                        f"{overflow_text!r}) to overflow overlay."
+                    )
+                else:
+                    msg = (
+                        f"Truncated field '{name}' from {original_len} to {max_len} chars "
+                        f"(saved as {text_val!r})."
+                    )
                 logger.warning(msg)
                 if warnings_out is not None:
                     warnings_out.append(msg)
