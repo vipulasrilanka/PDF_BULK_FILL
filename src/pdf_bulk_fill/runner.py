@@ -21,6 +21,7 @@ from pdf_bulk_fill.errors import (
     PdfBulkFillError,
     PdfRenderError,
     PreprocessError,
+    TemplateParseError,
 )
 from pdf_bulk_fill.excel_loader import WorkbookStore
 from pdf_bulk_fill.pdf_form import (
@@ -110,11 +111,26 @@ def _resolve_raw_value(
     """Fetch the native raw value (int/float/datetime/str) for one OverlayDefinition & RecordEntry."""
     content = overlay.content
 
-    if "File" in content:
-        file_name = str(content["File"])
-        sheet_name = str(content["Sheet"])
-        key_col = str(content.get("PrimaryKey", content.get("PrimeryKey", "")))
-        value_col = str(content["Value"])
+    if "File" in content or overlay.content_type == "File":
+        file_name = str(content.get("File", "")).strip()
+        sheet_name = str(content.get("Sheet", "")).strip()
+        key_col = str(content.get("PrimaryKey", content.get("PrimeryKey", ""))).strip()
+        value_col = str(content.get("Value", "")).strip()
+        missing = [
+            req
+            for req, val in (
+                ("File", file_name),
+                ("Sheet", sheet_name),
+                ("PrimaryKey", key_col),
+                ("Value", value_col),
+            )
+            if not val
+        ]
+        if missing:
+            raise TemplateParseError(
+                f"Incomplete file lookup at Overlay index {overlay.index} ('{overlay.name}'): "
+                f"missing required key(s): {', '.join(missing)}."
+            )
         found, value = store.lookup_raw(file_name, sheet_name, record.key, key_col, value_col)
         if not found:
             raise ExcelLoadError(

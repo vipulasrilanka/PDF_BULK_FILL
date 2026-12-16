@@ -320,6 +320,19 @@ def load_overlay_definitions(
                     f"Missing overlay name at Overlay index {row_index}."
                 )
 
+            # Validate required keys for workbook file-lookup mappings (Issue #17)
+            if content_type == "File" or "File" in content:
+                missing_keys = [
+                    req
+                    for req in ("File", "Sheet", "PrimaryKey", "Value")
+                    if not str(content.get(req, "")).strip()
+                ]
+                if missing_keys:
+                    raise TemplateParseError(
+                        f"Incomplete file lookup at Overlay index {row_index} ('{name}'): "
+                        f"missing required key(s): {', '.join(missing_keys)}."
+                    )
+
             raw_param = row[COL_OVERLAY_PARAM] if len(row) > COL_OVERLAY_PARAM else None
             raw_preproc = row[COL_OVERLAY_PREPROC] if len(row) > COL_OVERLAY_PREPROC else None
             parsed_params = parse_kv_pairs(raw_param)

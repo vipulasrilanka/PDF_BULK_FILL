@@ -246,3 +246,82 @@ def test_issue_18_literal_text_preserves_leading_zeros_in_parser_and_pdf(tmp_pat
         assert "000789" in page.get_text()
     finally:
         doc.close()
+
+
+@pytest.mark.parametrize(
+    "row_index,name,content,expected_missing",
+    [
+        (3, "Salary", "<Type=File><File=employees.xlsx><PrimaryKey=A><Value=D>", "Sheet"),
+        (4, "EmpName", "<Type=FormField><File=employees.xlsx><Sheet=><PrimaryKey=A><Value=B>", "Sheet"),
+        (5, "IDFront", "<Type=Image><File=employees.xlsx><PrimaryKey=A><Value=N>", "Sheet"),
+        (6, "MissingKey", "<Type=File><File=employees.xlsx><Sheet=Employees><Value=C>", "PrimaryKey"),
+        (7, "MissingVal", "<Type=File><File=employees.xlsx><Sheet=Employees><PrimaryKey=A>", "Value"),
+        (8, "MissingFile", "<Type=File><Sheet=Employees><PrimaryKey=A><Value=C>", "File"),
+    ],
+)
+def test_issue_17_incomplete_file_lookup_raises_template_parse_error_with_row_info(
+    tmp_path: Path,
+    row_index: int,
+    name: str,
+    content: str,
+    expected_missing: str,
+) -> None:
+    """Issue #17: Omitting Sheet (or other lookup keys) raises TemplateParseError identifying the row."""
+    tpl = tmp_path / "missing_sheet.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Overlay"
+    ws.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws.append([row_index, name, content, "<X=10><Y=10>", None])
+    wb.save(tpl)
+    wb.close()
+
+    with pytest.raises(TemplateParseError) as exc_info:
+        load_overlay_definitions(tpl)
+
+    msg = str(exc_info.value)
+    assert f"Overlay index {row_index}" in msg
+    assert name in msg
+    assert expected_missing in msg
+
+
+def test_issue_17_resolve_record_payload_direct_and_cli_no_uncaught_keyerror(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #17: Direct resolve_record_payload() and CLI both report TemplateParseError cleanly."""
+    from pdf_bulk_fill import WorkbookStore, resolve_record_payload
+    from pdf_bulk_fill.cli import main as cli_main
+
+    bad_overlay = OverlayDefinition(
+        index=9,
+        name="BrokenLookup",
+        content={"Type": "File", "File": "employees.xlsx", "PrimaryKey": "A", "Value": "B"},
+        params={"X": 10, "Y": 10},
+    )
+    with WorkbookStore() as store:
+        with pytest.raises(TemplateParseError) as exc_info:
+            resolve_record_payload(RecordEntry(key="1001", identifier="Test"), [bad_overlay], store)
+        assert "Overlay index 9" in str(exc_info.value)
+        assert "BrokenLookup" in str(exc_info.value)
+        assert "Sheet" in str(exc_info.value)
+
+    # Also verify CLI catches cleanly and prints row info to stderr (never uncaught KeyError)
+    rr_form = Path(__file__).resolve().parents[1] / "templates" / "pdf" / "RR-Form.pdf"
+    tpl = tmp_path / "TEMPLATE.xlsx"
+    wb = openpyxl.Workbook()
+    ws_data = wb.active
+    ws_data.title = "Data"
+    ws_data.append(["Index", "Key", "", "", "ID"])
+    ws_data.append([1, "1001", "", "", "Test"])
+    ws_ov = wb.create_sheet("Overlay")
+    ws_ov.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws_ov.append([1, "NoSheetField", "<Type=FormField><File=employees.xlsx><PrimaryKey=A><Value=B>", "<Field=NIC>", None])
+    wb.save(tpl)
+    wb.close()
+
+    exit_code = cli_main(["--pdf", str(rr_form), "--template", str(tpl), "--output-dir", str(tmp_path / "out")])
+    assert exit_code == 1
+    err = capsys.readouterr().err
+    assert "Overlay index 1" in err
+    assert "NoSheetField" in err
+    assert "Sheet" in err
