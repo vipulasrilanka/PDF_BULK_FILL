@@ -9,6 +9,7 @@ skipMissingImages, allowTruncation, and exact source file paths).
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -187,11 +188,15 @@ def load_session(session_path: str | Path) -> SessionConfig:
 
 
 def save_session(session_path: str | Path, config: SessionConfig) -> Path:
-    """Write a SessionConfig to disk as formatted JSON."""
+    """Write a SessionConfig to disk as formatted JSON with owner-only permissions on POSIX."""
     path = Path(session_path)
+    if path.is_symlink():
+        raise SessionError(f"Refusing to write session file through symlink: {path}")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(config.to_dict(), indent=4) + "\n", encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(path, 0o600)
     except OSError as exc:
         raise SessionError(f"Could not write session file {path}: {exc}") from exc
     return path

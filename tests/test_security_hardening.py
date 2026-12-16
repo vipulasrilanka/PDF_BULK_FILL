@@ -138,3 +138,54 @@ def test_issue_36_non_finite_and_unbounded_inputs_rejected(tmp_path: Path) -> No
     assert format_number("12.34", decimal_points=20).startswith("12.34")
     with pytest.raises(PreprocessError, match="at most 20"):
         format_number("12.34", decimal_points=21)
+
+
+def test_issue_35_symlink_refusal_permissions_and_windows_filenames(tmp_path: Path) -> None:
+    """Issue #35: Refuse symlink targets, set 0o600 on POSIX, guard Windows reserved & long names."""
+    import os
+    import stat
+
+    from pdf_bulk_fill import (
+        SessionConfig,
+        SessionError,
+        render_record_pdf,
+        sanitize_filename_part,
+        save_session,
+    )
+
+    # 1. Windows reserved device names (with and without dots/mixed case) & length capping
+    for reserved in ("CON", "con", "Prn", "AUX", "nul", "COM1", "com9", "LPT1", "lpt9", "CON.txt"):
+        sanitized = sanitize_filename_part(reserved)
+        assert sanitized.startswith("_"), f"Expected escaped reserved name for {reserved!r}, got {sanitized!r}"
+
+    long_name = "A" * 180
+    capped = sanitize_filename_part(long_name)
+    assert len(capped) == 100
+
+    # 2. Normal output PDF & session.json get 0o600 permissions on POSIX
+    out_pdf = tmp_path / "out" / "1001-Test.pdf"
+    render_record_pdf(RR_FORM_PATH, out_pdf, form_fields={"NIC": "199012345678"})
+    assert out_pdf.exists()
+    if os.name == "posix":
+        assert stat.S_IMODE(out_pdf.stat().st_mode) == 0o600
+
+    sess_file = tmp_path / "session.json"
+    save_session(sess_file, SessionConfig(pdf_file="a.pdf", template_file="b.xlsx"))
+    if os.name == "posix":
+        assert stat.S_IMODE(sess_file.stat().st_mode) == 0o600
+
+    # 3. Symlink overwrite refusal for both output PDF and session.json
+    outside_target = tmp_path / "outside_secret.txt"
+    outside_target.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+
+    pdf_link = tmp_path / "out" / "evil.pdf"
+    pdf_link.symlink_to(outside_target)
+    with pytest.raises(PdfRenderError, match="symlink"):
+        render_record_pdf(RR_FORM_PATH, pdf_link, form_fields={"NIC": "199012345678"})
+    assert outside_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+
+    sess_link = tmp_path / "evil_session.json"
+    sess_link.symlink_to(outside_target)
+    with pytest.raises(SessionError, match="symlink"):
+        save_session(sess_link, SessionConfig(pdf_file="a.pdf", template_file="b.xlsx"))
+    assert outside_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"

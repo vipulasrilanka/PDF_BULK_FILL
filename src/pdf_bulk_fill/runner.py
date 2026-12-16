@@ -55,6 +55,21 @@ from pdf_bulk_fill.template_parser import (
 )
 
 _UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f<>:"/\\|?*]+')
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+MAX_FILENAME_PART_LEN = 100
+
+
+def _restrict_file_permissions(path: Path) -> None:
+    """Restrict sensitive output file permissions to owner read/write (0o600) on POSIX."""
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 @dataclass(frozen=True)
@@ -80,10 +95,17 @@ class BatchSummary:
 
 
 def sanitize_filename_part(text: str) -> str:
-    """Normalize Unicode (NFC) and remove filesystem-unsafe characters from a filename segment."""
+    """Normalize Unicode (NFC), strip unsafe chars, guard Windows device names, and cap length."""
     normalized = unicodedata.normalize("NFC", str(text))
     cleaned = _UNSAFE_FILENAME_CHARS.sub("_", normalized).strip(" .")
-    return cleaned or "record"
+    if len(cleaned) > MAX_FILENAME_PART_LEN:
+        cleaned = cleaned[:MAX_FILENAME_PART_LEN].rstrip(" .")
+    if not cleaned:
+        return "record"
+    stem = cleaned.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned
 
 
 def _canonical_filename_key(filename: str) -> str:
@@ -396,8 +418,11 @@ def render_record_pdf(
             doc.bake(annots=False, widgets=True)
 
         dst_path = Path(output_pdf)
+        if dst_path.is_symlink():
+            raise PdfRenderError(f"Refusing to write output PDF through symlink: {dst_path}")
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         doc.save(dst_path, deflate=True)
+        _restrict_file_permissions(dst_path)
         return dst_path
     finally:
         doc.close()
