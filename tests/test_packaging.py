@@ -47,3 +47,30 @@ def test_issue_23_ci_workflow_tests_minimum_pymupdf_release() -> None:
     assert "pymupdf==1.24.3" in ci_text
     assert "pytest" in ci_text
     assert "contents: read" in ci_text
+
+
+def test_issue_34_defusedxml_pillow_floor_and_security_md() -> None:
+    """Issue #34: Require defusedxml>=0.7.1 (active in openpyxl), Pillow>=10.3.0, and SECURITY.md."""
+    import openpyxl.xml
+
+    deps = _get_pyproject_dependencies()
+
+    defused_specs = [d for d in deps if d.lower().startswith("defusedxml")]
+    assert len(defused_specs) == 1, "defusedxml must be declared in pyproject.toml dependencies"
+    defused_match = re.search(r">=\s*(\d+(?:\.\d+)+)", defused_specs[0])
+    assert defused_match is not None
+    assert _parse_version_tuple(defused_match.group(1)) >= (0, 7, 1)
+    assert openpyxl.xml.DEFUSEDXML is True, "openpyxl must detect installed defusedxml"
+
+    pillow_specs = [d for d in deps if d.lower().startswith("pillow")]
+    assert len(pillow_specs) == 1
+    pillow_match = re.search(r">=\s*(\d+(?:\.\d+)+)", pillow_specs[0])
+    assert pillow_match is not None
+    assert _parse_version_tuple(pillow_match.group(1)) >= (10, 3, 0)
+
+    security_md = REPO_ROOT / "SECURITY.md"
+    assert security_md.exists(), "Missing root SECURITY.md"
+    sec_text = security_md.read_text(encoding="utf-8")
+    assert "Reporting a Vulnerability" in sec_text
+    assert "defusedxml" in sec_text
+    assert "--flatten" in sec_text
