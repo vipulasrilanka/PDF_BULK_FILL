@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-latest:
+    name: Tests (Python ${{ matrix.python-version }}, latest deps)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run pytest with coverage gate
+        run: pytest
+
+  test-min-deps:
+    name: Tests (Python 3.10, minimum declared PyMuPDF)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install package with minimum supported PyMuPDF (1.24.3)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "pymupdf==1.24.3"
+          pip install --no-upgrade -e ".[dev]"
+          python -c "import pymupdf; assert hasattr(pymupdf.Document, 'bake'); print('PyMuPDF:', pymupdf.__version__)"
+
+      - name: Run pytest with coverage gate
+        run: pytest
