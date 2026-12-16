@@ -437,9 +437,9 @@ Supports two modes evaluated strictly row-by-row from `Overlay`:
 #### Image Asset Properties (Cell or Constant `Content`)
 | Key | Required | Default | Description |
 | :--- | :---: | :--- | :--- |
-| `FileName` | Yes | — | Image filename (or absolute path). If extension is omitted, automatically probes `.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp` in order. |
+| `FileName` | Yes | — | Image filename (must stay within `--image-dir` when `base_dir` is set). If extension is omitted, automatically probes `.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp` in order. |
 | `DocType` | No | `None` | Logical image category (e.g., `OLD`, `NEW`). Matched case-insensitively against slot `Param` `<DocType=...>`. |
-| `Location` | No | `""` | Subfolder relative to `--image-dir` (or absolute directory). If `--image-dir` already ends with `Location`'s folder name, deduplication avoids `ids/ids/...`. Path traversal (`..`) outside `--image-dir` is blocked with `ImageOverlayError`. |
+| `Location` | No | `""` | Subfolder relative to `--image-dir`. If `--image-dir` already ends with `Location`'s folder name, deduplication avoids `ids/ids/...`. Paths, symlinks, or absolute locations escaping `--image-dir` are blocked with `ImageOverlayError`. |
 | `Rotation` | No | `0` | Explicit **clockwise** rotation in degrees (applied *after* automatic EXIF orientation normalization). |
 | `KeepAspect` | No | `True` | `True` fits and centers the image inside `(Width, Height)` preserving aspect ratio; `False` stretches to fill the target box. |
 
@@ -452,7 +452,8 @@ Supports two modes evaluated strictly row-by-row from `Overlay`:
 
 - **Empty metadata cell:** Logs `[WARN]` and skips the slot cleanly.
 - **Missing image file on disk:** Fails the record with `ImageOverlayError` by default; pass `--skip-missing-images` to log `[WARN]` and continue.
-- **Supported formats:** `.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp` (EXIF orientation auto-normalized via Pillow; RGBA/RGB preserved).
+- **Supported formats:** `.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp` (EXIF orientation auto-normalized via Pillow; RGBA/RGB/grayscale transparency preserved).
+- **Migrating from pre-Rev A (`Path` / `Slot`) image templates:** Legacy `<Path=...>` and `<Slot=ID_FRONT|ID_BACK>` keys are not supported in Rev A and raise a migration error. Replace `<Path=...>` with `<DocType=OLD|NEW><FileName=...><Location=ids>` in your source workbook (or constant `Content`), and replace `<Slot=...>` with explicit `<X=...><Y=...><Width=...><Height=...><Origin=top-left><DocType=...>` slot rows as provided in `templates/excel/RR-Form_TEMPLATE.xlsx`.
 
 ---
 

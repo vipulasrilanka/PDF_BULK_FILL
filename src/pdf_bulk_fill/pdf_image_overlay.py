@@ -75,6 +75,12 @@ def parse_image_asset(raw: Any) -> ImageAsset | None:
     raw_file = data.get("FileName")
     file_name = "" if raw_file is None else str(raw_file).strip()
     if not file_name:
+        if "Path" in data:
+            raise ImageOverlayError(
+                "Legacy image key 'Path' is no longer supported. "
+                "Migrate to '<DocType=...><FileName=...><Location=...>' "
+                "(see docs/USER_GUIDE.md Section 6.2)."
+            )
         raise ImageOverlayError("Image metadata is missing required 'FileName' property.")
 
     raw_doc_type = data.get("DocType")
@@ -209,6 +215,12 @@ def resolve_target_rect(
     required = ("X", "Y", "Width", "Height")
     missing = [k for k in required if k not in params]
     if missing:
+        if "Slot" in params:
+            raise ImageOverlayError(
+                "Legacy image parameter 'Slot' is no longer supported. "
+                "Migrate to explicit '<X=...><Y=...><Width=...><Height=...><Origin=top-left><DocType=...>' "
+                "coordinates (see docs/USER_GUIDE.md Section 6.2)."
+            )
         raise ImageOverlayError(
             f"Image overlay requires all of {required}; missing: {', '.join(missing)}."
         )

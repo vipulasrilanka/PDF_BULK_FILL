@@ -378,3 +378,30 @@ def test_issue_19_image_overlays_visible_and_upright_on_rotated_pages(
         assert rb[2] > 180 and rb[0] < 40 and rb[1] < 40, f"rot={rotation} right expected blue, got {rb}"
     finally:
         d2.close()
+
+
+def test_issue_22_legacy_path_and_slot_emit_clear_migration_guidance() -> None:
+    """Issue #22: Legacy Path/Slot image mappings emit explicit migration errors; published template is clean."""
+    from pdf_bulk_fill import load_overlay_definitions
+
+    with pytest.raises(ImageOverlayError, match=r"Legacy image key 'Path'.*FileName.*USER_GUIDE\.md"):
+        parse_image_asset("<Path={key}_front>")
+
+    with pytest.raises(ImageOverlayError, match=r"Legacy image key 'Path'.*FileName.*USER_GUIDE\.md"):
+        parse_image_asset({"Type": "Image", "Path": "1001_front.png"})
+
+    with pytest.raises(ImageOverlayError, match=r"Legacy image parameter 'Slot'.*X=.*USER_GUIDE\.md"):
+        resolve_target_rect({"Slot": "ID_FRONT"}, page_height=842.0)
+
+    # Confirm the published GitHub template uses only modern explicit coordinates and FileName lookups
+    published_tpl = (
+        Path(__file__).resolve().parent.parent / "templates" / "excel" / "RR-Form_TEMPLATE.xlsx"
+    )
+    overlays = load_overlay_definitions(published_tpl)
+    image_overlays = [ov for ov in overlays if ov.content_type == "Image"]
+    assert len(image_overlays) == 4
+    for ov in image_overlays:
+        assert "Path" not in ov.content
+        assert ov.params is not None and "Slot" not in ov.params
+        for key in ("X", "Y", "Width", "Height", "DocType"):
+            assert key in ov.params
