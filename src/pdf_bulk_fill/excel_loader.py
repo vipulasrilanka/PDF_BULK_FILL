@@ -96,8 +96,10 @@ class WorkbookStore:
     def __init__(self) -> None:
         self._workbooks: dict[str, Workbook] = {}
         self._paths: dict[str, Path] = {}
-        # Cache key: (file_name, sheet_name, key_col_index) -> {normalized_key: row_values}
-        self._indexes: dict[tuple[str, str, int], dict[str, tuple[Any, ...]]] = {}
+        # Cache key: (file_name, sheet_name, key_col_index) -> {normalized_key: [(excel_row_num, row_values), ...]}
+        self._indexes: dict[
+            tuple[str, str, int], dict[str, list[tuple[int, tuple[Any, ...]]]]
+        ] = {}
 
     def load(
         self,
@@ -138,7 +140,7 @@ class WorkbookStore:
 
     def _get_or_build_index(
         self, file_name: str, sheet_name: str, key_col_idx: int
-    ) -> dict[str, tuple[Any, ...]]:
+    ) -> dict[str, list[tuple[int, tuple[Any, ...]]]]:
         cache_key = (file_name, sheet_name, key_col_idx)
         if cache_key in self._indexes:
             return self._indexes[cache_key]
@@ -150,13 +152,15 @@ class WorkbookStore:
             )
 
         sheet = workbook[sheet_name]
-        index: dict[str, tuple[Any, ...]] = {}
-        for row in sheet.iter_rows(min_row=2, values_only=True):
+        index: dict[str, list[tuple[int, tuple[Any, ...]]]] = {}
+        for excel_row_num, row in enumerate(
+            sheet.iter_rows(min_row=2, values_only=True), start=2
+        ):
             if key_col_idx - 1 >= len(row):
                 continue
             key_str = normalize_key(row[key_col_idx - 1])
-            if key_str and key_str not in index:
-                index[key_str] = row
+            if key_str:
+                index.setdefault(key_str, []).append((excel_row_num, row))
 
         self._indexes[cache_key] = index
         return index
@@ -172,23 +176,38 @@ class WorkbookStore:
         """Look up a raw native Excel cell value by primary key using a cached sheet index.
 
         Returns:
-            ``(True, raw_value)`` when ``primary_key`` is found (preserving native
-            Python ``int``, ``float``, ``Decimal``, ``datetime``, ``str``, or ``""``
+            ``(True, raw_value)`` when ``primary_key`` uniquely matches one row (preserving
+            native Python ``int``, ``float``, ``Decimal``, ``datetime``, ``str``, or ``""``
             for an empty cell), or ``(False, None)`` when ``primary_key`` is absent.
+
+        Raises:
+            ExcelLoadError: If column identifiers are invalid or multiple source rows
+                normalize to the same ``primary_key``.
         """
+        norm_key_col = key_col.strip().upper()
+        norm_val_col = value_col.strip().upper()
         try:
-            key_col_idx = column_index_from_string(key_col.strip().upper())
-            value_col_idx = column_index_from_string(value_col.strip().upper())
+            key_col_idx = column_index_from_string(norm_key_col)
+            value_col_idx = column_index_from_string(norm_val_col)
         except ValueError as exc:
             raise ExcelLoadError(
                 f"Invalid column identifier (key_col={key_col!r}, value_col={value_col!r}): {exc}"
             ) from exc
 
         index = self._get_or_build_index(file_name, sheet_name, key_col_idx)
-        row = index.get(normalize_key(primary_key))
-        if row is None:
+        norm_key = normalize_key(primary_key)
+        matches = index.get(norm_key)
+        if not matches:
             return False, None
+        if len(matches) > 1:
+            conflict_rows = ", ".join(str(rnum) for rnum, _ in matches)
+            raise ExcelLoadError(
+                f"Ambiguous lookup in workbook '{file_name}', sheet '{sheet_name}', "
+                f"column '{norm_key_col}': normalized key '{norm_key}' matches multiple "
+                f"rows ({conflict_rows})."
+            )
 
+        _, row = matches[0]
         if value_col_idx - 1 >= len(row):
             return True, ""
         cell_val = row[value_col_idx - 1]

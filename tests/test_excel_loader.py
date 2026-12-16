@@ -217,3 +217,90 @@ def test_issue_32_decrypt_uses_in_memory_bytesio_never_creates_temp_files(
             wb2.close()
         assert len(received_streams) == 1
         assert isinstance(received_streams[0], io.BytesIO)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(1, "ALICE SMITH", "199011111111"), (2, "BOB JONES", "199222222222"), ("1", "CHARLIE BROWN", "199333333333")],
+        [("1", "CHARLIE BROWN", "199333333333"), (2, "BOB JONES", "199222222222"), (1, "ALICE SMITH", "199011111111")],
+    ],
+)
+def test_issue_25_reject_ambiguous_normalized_keys_regardless_of_order(
+    tmp_path: Path,
+    rows: list[tuple[object, str, str]],
+) -> None:
+    """Issue #25: Duplicate normalized keys (numeric 1 vs text '1') must fail with conflicting rows."""
+    import pymupdf
+    from pdf_bulk_fill import run_batch
+
+    src_xlsx = tmp_path / "employees.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Employees"
+    ws.append(["EmpID", "FullName", "NIC"])
+    for r in rows:
+        ws.append(list(r))
+    wb.save(src_xlsx)
+    wb.close()
+
+    # 1. Direct WorkbookStore checks
+    with WorkbookStore() as store:
+        store.load(src_xlsx)
+        # Unique match succeeds (text lookup against numeric cell 2)
+        assert store.lookup("employees.xlsx", "Employees", "2", "A", "B") == "BOB JONES"
+
+        # Ambiguous match fails regardless of row order and identifies workbook, sheet, col, key, and rows 2 & 4
+        with pytest.raises(ExcelLoadError) as exc_info:
+            store.lookup("employees.xlsx", "Employees", "1", "A", "B")
+        msg = str(exc_info.value)
+        assert "employees.xlsx" in msg
+        assert "Employees" in msg
+        assert "'A'" in msg
+        assert "'1'" in msg
+        assert "2" in msg and "4" in msg
+
+    # 2. End-to-end batch: conflicting record '1' fails with NO PDF written; unique record '2' succeeds!
+    rr_form = Path(__file__).resolve().parents[1] / "templates" / "pdf" / "RR-Form.pdf"
+    tpl_xlsx = tmp_path / "TEMPLATE.xlsx"
+    wb_t = openpyxl.Workbook()
+    ws_d = wb_t.active
+    ws_d.title = "Data"
+    ws_d.append(["Index", "Key", "", "", "ID"])
+    ws_d.append([1, "1", "", "", "AmbiguousPerson"])
+    ws_d.append([2, "2", "", "", "UniqueBob"])
+    ws_o = wb_t.create_sheet("Overlay")
+    ws_o.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws_o.append([
+        1,
+        "NIC",
+        "<Type=FormField><File=employees.xlsx><Sheet=Employees><PrimaryKey=A><Value=C>",
+        "<Field=NIC>",
+        None,
+    ])
+    wb_t.save(tpl_xlsx)
+    wb_t.close()
+
+    out_dir = tmp_path / "output"
+    summary = run_batch(rr_form, tpl_xlsx, out_dir)
+    assert summary.total == 2
+    assert summary.failed == 1
+    assert summary.succeeded == 1
+
+    amb_res, ok_res = summary.results
+    assert amb_res.key == "1"
+    assert amb_res.success is False
+    assert amb_res.output_path is None
+    assert not (out_dir / "1-AmbiguousPerson.pdf").exists()
+    assert "employees.xlsx" in (amb_res.error or "")
+    assert "2, 4" in (amb_res.error or "")
+
+    assert ok_res.key == "2"
+    assert ok_res.success is True
+    assert ok_res.output_path is not None and ok_res.output_path.exists()
+    doc = pymupdf.open(ok_res.output_path)
+    try:
+        widgets = {w.field_name: w.field_value for w in doc[0].widgets()}
+        assert widgets["NIC"] == "199222222222"
+    finally:
+        doc.close()
