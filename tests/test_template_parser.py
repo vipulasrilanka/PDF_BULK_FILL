@@ -325,3 +325,100 @@ def test_issue_17_resolve_record_payload_direct_and_cli_no_uncaught_keyerror(
     assert "Overlay index 1" in err
     assert "NoSheetField" in err
     assert "Sheet" in err
+
+
+def test_issue_21_encrypted_template_workbook_decrypts_cleanly_once_per_run(
+    tmp_path: Path,
+) -> None:
+    """Issue #21: Password-protected TEMPLATE.xlsx must decrypt via password_provider (never BadZipFile)."""
+    import msoffcrypto
+    import pymupdf
+    from pdf_bulk_fill import (
+        EncryptedFileError,
+        load_template_settings,
+        run_batch,
+    )
+
+    def _encrypt_file(src: Path, dst: Path, pw: str) -> None:
+        with src.open("rb") as sf, dst.open("wb") as df:
+            office = msoffcrypto.OfficeFile(sf)
+            office.load_key(password=pw)
+            office.encrypt(pw, df)
+
+    # Create encrypted source workbook
+    plain_src = tmp_path / "plain_employees.xlsx"
+    enc_src = tmp_path / "employees.xlsx"
+    wb_s = openpyxl.Workbook()
+    ws_s = wb_s.active
+    ws_s.title = "Employees"
+    ws_s.append(["EmpID", "NIC"])
+    ws_s.append(["1001", "199012345678"])
+    wb_s.save(plain_src)
+    wb_s.close()
+    _encrypt_file(plain_src, enc_src, "src-pass")
+    plain_src.unlink()
+
+    # Create encrypted TEMPLATE.xlsx with Data, Overlay, and Settings sheets
+    plain_tpl = tmp_path / "plain_tpl.xlsx"
+    enc_tpl = tmp_path / "TEMPLATE.xlsx"
+    wb_t = openpyxl.Workbook()
+    ws_d = wb_t.active
+    ws_d.title = "Data"
+    ws_d.append(["Index", "PrimaryKey", "", "", "Identifier"])
+    ws_d.append([1, "1001", "", "", "EncryptedTplUser"])
+    ws_o = wb_t.create_sheet("Overlay")
+    ws_o.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws_o.append(
+        [
+            1,
+            "NIC",
+            "<Type=FormField><File=employees.xlsx><Sheet=Employees><PrimaryKey=A><Value=B>",
+            "<Field=NIC>",
+            None,
+        ]
+    )
+    ws_set = wb_t.create_sheet("Settings")
+    ws_set.append(["Key", "Value"])
+    ws_set.append(["Currency", "LKR"])
+    wb_t.save(plain_tpl)
+    wb_t.close()
+    _encrypt_file(plain_tpl, enc_tpl, "tpl-pass")
+    plain_tpl.unlink()
+
+    # Without password -> EncryptedFileError (not zipfile.BadZipFile)
+    with pytest.raises(EncryptedFileError, match="requires a password"):
+        load_record_list(enc_tpl)
+    with pytest.raises(EncryptedFileError, match="requires a password"):
+        load_overlay_definitions(enc_tpl)
+    with pytest.raises(EncryptedFileError, match="requires a password"):
+        load_template_settings(enc_tpl)
+
+    # Direct loaders with password succeed
+    assert len(load_record_list(enc_tpl, password="tpl-pass")) == 1
+    assert len(load_overlay_definitions(enc_tpl, password="tpl-pass")) == 1
+    assert load_template_settings(enc_tpl, password="tpl-pass").currency == "LKR"
+
+    # End-to-end run_batch decrypts BOTH TEMPLATE.xlsx and employees.xlsx, prompting ONCE each!
+    prompted_files: list[str] = []
+
+    def _provider(fname: str) -> str:
+        prompted_files.append(fname)
+        return "tpl-pass" if fname == "TEMPLATE.xlsx" else "src-pass"
+
+    rr_form = Path(__file__).resolve().parents[1] / "templates" / "pdf" / "RR-Form.pdf"
+    summary = run_batch(
+        rr_form,
+        enc_tpl,
+        tmp_path / "output",
+        password_provider=_provider,
+    )
+    assert summary.succeeded == 1
+    assert summary.failed == 0
+    assert prompted_files == ["TEMPLATE.xlsx", "employees.xlsx"]
+
+    doc = pymupdf.open(summary.results[0].output_path)
+    try:
+        widgets = {w.field_name: w.field_value for w in doc[0].widgets()}
+        assert widgets["NIC"] == "199012345678"
+    finally:
+        doc.close()

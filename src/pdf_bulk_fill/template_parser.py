@@ -10,12 +10,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-import openpyxl
+from openpyxl.workbook import Workbook
 
 from pdf_bulk_fill.errors import TemplateParseError
-from pdf_bulk_fill.excel_loader import normalize_key
+from pdf_bulk_fill.excel_loader import normalize_key, open_workbook
 
 DEFAULT_OVERLAY_SHEET = "Overlay"
 DEFAULT_RECORD_SHEET = "Data"
@@ -216,16 +216,36 @@ def parse_kv_pairs(raw: Any) -> dict[str, Any] | None:
     return parsed
 
 
-def load_record_list(
+def _open_template_workbook(
     template_path: str | Path,
-    sheet_name: str = DEFAULT_RECORD_SHEET,
-) -> list[RecordEntry]:
-    """Load the ordered list of records from the Data sheet of TEMPLATE.xlsx."""
+    *,
+    password: str | None = None,
+    password_provider: Callable[[str], str | None] | None = None,
+) -> Workbook:
+    """Open a TEMPLATE.xlsx workbook, decrypting in memory if password-protected."""
     path = Path(template_path)
     if not path.exists():
         raise TemplateParseError(f"Template file not found: {path}")
+    return open_workbook(path, password=password, password_provider=password_provider)
 
-    wb = openpyxl.load_workbook(path, data_only=True)
+
+def load_record_list(
+    template_path: str | Path,
+    sheet_name: str = DEFAULT_RECORD_SHEET,
+    *,
+    password: str | None = None,
+    password_provider: Callable[[str], str | None] | None = None,
+    workbook: Workbook | None = None,
+) -> list[RecordEntry]:
+    """Load the ordered list of records from the Data sheet of TEMPLATE.xlsx."""
+    path = Path(template_path)
+    owns_wb = workbook is None
+    wb = (
+        _open_template_workbook(path, password=password, password_provider=password_provider)
+        if owns_wb
+        else workbook
+    )
+    assert wb is not None
     try:
         if sheet_name not in wb.sheetnames:
             raise TemplateParseError(
@@ -260,19 +280,27 @@ def load_record_list(
             records.append(RecordEntry(key=key, identifier=identifier))
         return records
     finally:
-        wb.close()
+        if owns_wb:
+            wb.close()
 
 
 def load_overlay_definitions(
     template_path: str | Path,
     sheet_name: str = DEFAULT_OVERLAY_SHEET,
+    *,
+    password: str | None = None,
+    password_provider: Callable[[str], str | None] | None = None,
+    workbook: Workbook | None = None,
 ) -> list[OverlayDefinition]:
     """Load overlay/field definitions from the Overlay sheet of TEMPLATE.xlsx."""
     path = Path(template_path)
-    if not path.exists():
-        raise TemplateParseError(f"Template file not found: {path}")
-
-    wb = openpyxl.load_workbook(path, data_only=True)
+    owns_wb = workbook is None
+    wb = (
+        _open_template_workbook(path, password=password, password_provider=password_provider)
+        if owns_wb
+        else workbook
+    )
+    assert wb is not None
     try:
         if sheet_name not in wb.sheetnames:
             raise TemplateParseError(
@@ -401,22 +429,30 @@ def load_overlay_definitions(
                 seen_overlays[name] = overlay_def
         return overlays
     finally:
-        wb.close()
+        if owns_wb:
+            wb.close()
 
 
 def load_template_settings(
     template_path: str | Path,
     sheet_name: str = DEFAULT_SETTINGS_SHEET,
+    *,
+    password: str | None = None,
+    password_provider: Callable[[str], str | None] | None = None,
+    workbook: Workbook | None = None,
 ) -> TemplateSettings:
     """Load optional template-level settings (Currency, InputLocale) from TEMPLATE.xlsx.
 
     Returns empty defaults when the optional ``Settings`` sheet is absent.
     """
     path = Path(template_path)
-    if not path.exists():
-        raise TemplateParseError(f"Template file not found: {path}")
-
-    wb = openpyxl.load_workbook(path, data_only=True)
+    owns_wb = workbook is None
+    wb = (
+        _open_template_workbook(path, password=password, password_provider=password_provider)
+        if owns_wb
+        else workbook
+    )
+    assert wb is not None
     try:
         if sheet_name not in wb.sheetnames:
             return TemplateSettings()
@@ -458,7 +494,8 @@ def load_template_settings(
             comb_leading_space=comb_leading_space,
         )
     finally:
-        wb.close()
+        if owns_wb:
+            wb.close()
 
 
 def get_required_source_files(overlays: list[OverlayDefinition]) -> list[str]:

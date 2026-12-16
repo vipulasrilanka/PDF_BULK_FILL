@@ -530,11 +530,11 @@ Both **`camelCase`** (legacy-compatible, written by `--save-session`) and **`sna
 
 ## 8. Encrypted Excel Workbooks
 
-- External `.xlsx` workbooks referenced in `Overlay` → `Content` can be password-protected (Office encryption via `msoffcrypto`).
-- **GUI mode (`--gui`):** Prompts interactively for each encrypted workbook's password.
-- **Python API:** Pass `password_provider=lambda filename: ...` to `run_batch(...)` or `open_workbook(..., password=...)`.
-- **Headless CLI without `--gui`:** Raises `EncryptedFileError` if a password-protected workbook is encountered.
-- **Cleanup guarantee:** Decryption uses a temporary file (`~temp~*.xlsx`) that is **always deleted** in a `finally` block, even when an error occurs.
+- **Both mapping templates (`TEMPLATE.xlsx`) and external `.xlsx` source workbooks** referenced in `Overlay` → `Content` can be password-protected (MS Office encryption via `msoffcrypto`).
+- **GUI mode (`--gui`):** Prompts interactively once per encrypted workbook (`TEMPLATE.xlsx` and each encrypted source workbook).
+- **Python API:** Pass `password_provider=lambda filename: ...` to `run_batch(...)`, `load_record_list(...)`, `load_overlay_definitions(...)`, `load_template_settings(...)`, or `open_workbook(..., password=...)`.
+- **Headless CLI without `--gui`:** Raises `EncryptedFileError` if an encrypted workbook is encountered without a supplied password.
+- **In-memory security guarantee:** Decryption happens strictly in RAM (`io.BytesIO`) — no plaintext decrypted `.xlsx` temporary file is ever written to disk.
 
 ---
 

@@ -13,7 +13,7 @@ Build a clean, extensible Python application to bulk-fill PDF documents from Exc
 ### FR-1: Excel Data & Encrypted Workbook Support
 - Read record lists (`Data` sheet) and mapping definitions (`Overlay` sheet) from a `TEMPLATE.xlsx` workbook.
 - Support looking up values across multiple external `.xlsx` source files by primary key (supporting both numeric and alphanumeric keys).
-- Detect and decrypt password-protected `.xlsx` workbooks (`msoffcrypto`) using temporary files that are always cleaned up after execution.
+- Detect and decrypt password-protected `.xlsx` workbooks — both mapping templates (`TEMPLATE.xlsx`) and external source workbooks (`msoffcrypto`) — strictly in memory without writing plaintext temporary files to disk.
 - Index loaded sheets once in memory for fast batch lookups.
 
 ### FR-2: Template Parsing & Text Preprocessing

@@ -23,7 +23,7 @@ from pdf_bulk_fill.errors import (
     PreprocessError,
     TemplateParseError,
 )
-from pdf_bulk_fill.excel_loader import WorkbookStore
+from pdf_bulk_fill.excel_loader import WorkbookStore, open_workbook
 from pdf_bulk_fill.pdf_form import (
     RR_FORM_COMB_GROUPS,
     apply_form_fields_to_page,
@@ -441,9 +441,16 @@ def run_batch(
         else (Path(session.image_dir) if session and session.image_dir else effective_source_dir)
     )
 
-    records = load_record_list(tpl_path, sheet_name=record_sheet)
-    overlays = load_overlay_definitions(tpl_path, sheet_name=overlay_sheet)
-    tpl_settings = load_template_settings(tpl_path, sheet_name=settings_sheet)
+    if not tpl_path.exists():
+        raise TemplateParseError(f"Template file not found: {tpl_path}")
+
+    tpl_wb = open_workbook(tpl_path, password_provider=password_provider)
+    try:
+        records = load_record_list(tpl_path, sheet_name=record_sheet, workbook=tpl_wb)
+        overlays = load_overlay_definitions(tpl_path, sheet_name=overlay_sheet, workbook=tpl_wb)
+        tpl_settings = load_template_settings(tpl_path, sheet_name=settings_sheet, workbook=tpl_wb)
+    finally:
+        tpl_wb.close()
     comb_options = extract_comb_field_options(overlays, tpl_settings)
     overflow_specs = extract_overflow_definitions(overlays)
     required_files = get_required_source_files(overlays)
