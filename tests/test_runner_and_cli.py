@@ -300,3 +300,171 @@ def test_gui_dialogs_mocked() -> None:
         assert prompt_password("locked.xlsx") == "secret"
         assert mock_root.withdraw.call_count == 3
         assert mock_root.destroy.call_count == 3
+
+
+def test_issue_20_headless_cli_password_env_file_json_and_tty_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #20: Headless CLI supports --password-env, --password-file (plain/JSON), and TTY getpass."""
+    import json
+    import msoffcrypto
+
+    def _encrypt(src: Path, dst: Path, pw: str) -> None:
+        with src.open("rb") as sf, dst.open("wb") as df:
+            office = msoffcrypto.OfficeFile(sf)
+            office.load_key(password=pw)
+            office.encrypt(pw, df)
+
+    dataset = tmp_path / "encrypted_ds"
+    dataset.mkdir()
+    tpl_plain, src_plain, _ = _build_rr_form_fixture(dataset)
+
+    # Encrypt employees.xlsx with 'emp-secret' and TEMPLATE.xlsx with 'tpl-secret'
+    src_enc = dataset / "employees_enc.xlsx"
+    _encrypt(src_plain, src_enc, "emp-secret")
+    src_enc.replace(src_plain)
+
+    # 1. --password-env unlocks encrypted source workbook in unattended CLI (and never saves password to session.json)
+    monkeypatch.setenv("PDF_FILL_TEST_PW", "emp-secret")
+    out_env = tmp_path / "out_env"
+    sess_path = tmp_path / "saved_session.json"
+    rc = cli_main([
+        "--pdf", str(RR_FORM_PATH),
+        "--template", str(tpl_plain),
+        "--output-dir", str(out_env),
+        "--password-env", "PDF_FILL_TEST_PW",
+        "--save-session", str(sess_path),
+    ])
+    assert rc == 0
+    assert (out_env / "1001-Kamal Perera.pdf").exists()
+    assert "emp-secret" not in sess_path.read_text(encoding="utf-8")
+
+    # 2. --password-file plain single-line password unlocks encrypted source workbook
+    pw_txt = tmp_path / "pw.txt"
+    pw_txt.write_text("emp-secret\n", encoding="utf-8")
+    out_txt = tmp_path / "out_txt"
+    rc = cli_main([
+        "--pdf", str(RR_FORM_PATH),
+        "--template", str(tpl_plain),
+        "--output-dir", str(out_txt),
+        "--password-file", str(pw_txt),
+    ])
+    assert rc == 0
+    assert (out_txt / "1002-Nimal Silva.pdf").exists()
+
+    # 3. Encrypt TEMPLATE.xlsx with a DIFFERENT password & unlock both via JSON --password-file
+    tpl_enc = dataset / "tpl_enc.xlsx"
+    _encrypt(tpl_plain, tpl_enc, "tpl-secret")
+    tpl_enc.replace(tpl_plain)
+
+    pw_json = tmp_path / "passwords.json"
+    pw_json.write_text(
+        json.dumps({tpl_plain.name: "tpl-secret", src_plain.name: "emp-secret"}) + "\n",
+        encoding="utf-8",
+    )
+    out_json = tmp_path / "out_json"
+    rc = cli_main([
+        "--pdf", str(RR_FORM_PATH),
+        "--template", str(tpl_plain),
+        "--output-dir", str(out_json),
+        "--password-file", str(pw_json),
+    ])
+    assert rc == 0
+    assert (out_json / "1001-Kamal Perera.pdf").exists()
+
+    # 4. Interactive TTY getpass fallback when no --password-env / --password-file is passed
+    out_tty = tmp_path / "out_tty"
+    fake_stdin = MagicMock()
+    fake_stdin.isatty.return_value = True
+    monkeypatch.setattr("pdf_bulk_fill.cli.sys.stdin", fake_stdin)
+    with patch(
+        "pdf_bulk_fill.cli.getpass.getpass",
+        side_effect=lambda prompt: "tpl-secret" if tpl_plain.name in prompt else "emp-secret",
+    ):
+        rc = cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--output-dir", str(out_tty),
+        ])
+    assert rc == 0
+    assert (out_tty / "1001-Kamal Perera.pdf").exists()
+
+    # 5. Non-TTY unattended run without credentials fails fast with EncryptedFileError
+    fake_non_tty = MagicMock()
+    fake_non_tty.isatty.return_value = False
+    monkeypatch.setattr("pdf_bulk_fill.cli.sys.stdin", fake_non_tty)
+    assert cli_main(["--pdf", str(RR_FORM_PATH), "--template", str(tpl_plain)]) == 1
+    assert "encrypted" in capsys.readouterr().err.lower()
+
+    # 6. Error handling for invalid credential CLI options
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-env", "PDF_FILL_TEST_PW",
+            "--password-file", str(pw_txt),
+        ])
+        == 1
+    )
+    assert "both --password-env and --password-file" in capsys.readouterr().err
+
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-env", "UNSET_VAR_XYZ",
+        ])
+        == 1
+    )
+    assert "unset or empty" in capsys.readouterr().err
+
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-env", "   ",
+        ])
+        == 1
+    )
+
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-file", str(tmp_path / "missing_pw.txt"),
+        ])
+        == 1
+    )
+
+    empty_pw = tmp_path / "empty_pw.txt"
+    empty_pw.write_text("\n", encoding="utf-8")
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-file", str(empty_pw),
+        ])
+        == 1
+    )
+
+    bad_json_pw = tmp_path / "bad_json.json"
+    bad_json_pw.write_text("{not valid json", encoding="utf-8")
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-file", str(bad_json_pw),
+        ])
+        == 1
+    )
+
+    bad_types_json = tmp_path / "bad_types.json"
+    bad_types_json.write_text('{"employees.xlsx": 123}', encoding="utf-8")
+    assert (
+        cli_main([
+            "--pdf", str(RR_FORM_PATH),
+            "--template", str(tpl_plain),
+            "--password-file", str(bad_types_json),
+        ])
+        == 1
+    )

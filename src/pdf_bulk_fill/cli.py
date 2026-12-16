@@ -3,14 +3,86 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import json
+import os
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
-from pdf_bulk_fill.errors import PdfBulkFillError
+from pdf_bulk_fill.errors import EncryptedFileError, PdfBulkFillError
 from pdf_bulk_fill.gui import pick_excel_file, pick_pdf_file, prompt_password
 from pdf_bulk_fill.runner import run_batch
 from pdf_bulk_fill.session import SessionConfig, load_session
+
+
+def _build_cli_password_provider(
+    *,
+    password_env: str | None,
+    password_file: str | None,
+    use_gui: bool,
+) -> Callable[[str], str | None] | None:
+    """Resolve the workbook password provider for CLI execution.
+
+    Credentials are never accepted as plaintext CLI arguments or saved to session.json.
+    """
+    if password_env and password_file:
+        raise EncryptedFileError(
+            "Cannot specify both --password-env and --password-file; choose one credential source."
+        )
+
+    if password_env:
+        env_var = password_env.strip()
+        if not env_var:
+            raise EncryptedFileError("--password-env requires a non-empty environment variable name.")
+        value = os.environ.get(env_var)
+        if not value:
+            raise EncryptedFileError(
+                f"Environment variable '{env_var}' specified by --password-env is unset or empty."
+            )
+        return lambda _fname: value
+
+    if password_file:
+        pw_path = Path(password_file)
+        if not pw_path.exists() or not pw_path.is_file():
+            raise EncryptedFileError(f"Password file not found: {pw_path}")
+        try:
+            raw = pw_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise EncryptedFileError(f"Could not read password file '{pw_path}': {exc}") from exc
+        stripped = raw.rstrip("\r\n")
+        if not stripped:
+            raise EncryptedFileError(f"Password file '{pw_path}' is empty.")
+
+        # Support either a JSON object mapping workbook filenames -> passwords or a plain password line
+        if stripped.lstrip().startswith("{"):
+            try:
+                mapping = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise EncryptedFileError(
+                    f"Malformed JSON in password file '{pw_path}': {exc}"
+                ) from exc
+            if not isinstance(mapping, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()
+            ):
+                raise EncryptedFileError(
+                    f"JSON password file '{pw_path}' must map workbook filenames to string passwords."
+                )
+
+            def _lookup_mapping(file_name: str) -> str | None:
+                return mapping.get(file_name) or mapping.get("*") or mapping.get("default")
+
+            return _lookup_mapping
+
+        return lambda _fname: stripped
+
+    if use_gui:
+        return prompt_password
+
+    if sys.stdin is not None and sys.stdin.isatty():
+        return lambda fname: getpass.getpass(f"Enter password for {fname}: ")
+
+    return None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,6 +163,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to save resolved session paths and options as JSON.",
     )
     parser.add_argument(
+        "--password-env",
+        type=str,
+        default=None,
+        help="Name of an environment variable holding the password for encrypted Excel workbooks.",
+    )
+    parser.add_argument(
+        "--password-file",
+        type=str,
+        default=None,
+        help=(
+            "Path to a UTF-8 file containing the workbook password (single line) or a JSON "
+            "object mapping workbook filenames to passwords."
+        ),
+    )
+    parser.add_argument(
         "--gui",
         action="store_true",
         help="Use Tkinter file/password dialogs to select missing inputs.",
@@ -154,6 +241,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             or str(Path(template_file).parent / "output")
         )
 
+        password_provider = _build_cli_password_provider(
+            password_env=args.password_env,
+            password_file=args.password_file,
+            use_gui=use_gui,
+        )
+
         summary = run_batch(
             pdf_file,
             template_file,
@@ -167,7 +260,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             allow_truncation=allow_truncation,
             default_currency=args.currency,
             input_locale=args.input_locale,
-            password_provider=prompt_password if use_gui else None,
+            password_provider=password_provider,
             file_locator=(
                 (lambda fname: pick_excel_file(f"Locate {fname}", Path.cwd()))
                 if use_gui

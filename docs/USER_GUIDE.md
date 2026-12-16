@@ -114,7 +114,9 @@ pdf-bulk-fill [OPTIONS]
 | `--currency CODE` | string | `None` | Default expected ISO 4217 currency code (e.g., `LKR`, `USD`, `EUR`) or unambiguous symbol. Validated eagerly before any PDF is generated. |
 | `--input-locale LOCALE` | string | `None` | Default input number locale (e.g., `en_US`, `en_LK`, `de_DE`, `fr_FR`, `fr_CA`). Validated eagerly before any PDF is generated. |
 | `--session PATH` | string | `None` | Path to a `session.json` file supplying paths and options. Any explicit CLI flag overrides the corresponding value in `session.json`. |
-| `--save-session PATH` | string | `None` | Save the resolved absolute paths and effective execution options to a reusable JSON session file. |
+| `--save-session PATH` | string | `None` | Save the resolved absolute paths and effective execution options to a reusable JSON session file (never saves workbook passwords). |
+| `--password-env VAR` | string | `None` | Name of an environment variable holding the password for encrypted Excel workbooks (for unattended headless runs). Mutually exclusive with `--password-file`. |
+| `--password-file PATH` | string | `None` | Path to a UTF-8 secret file containing either a single-line workbook password or a JSON object mapping filenames to passwords (e.g., `{"TEMPLATE.xlsx": "...", "employees.xlsx": "...", "*": "default"}`). Mutually exclusive with `--password-env`. |
 | `--gui` | flag | `False` | Launch Tkinter file pickers and encrypted-workbook password dialogs for missing inputs. |
 
 ### Interactive GUI Auto-Trigger
@@ -531,10 +533,15 @@ Both **`camelCase`** (legacy-compatible, written by `--save-session`) and **`sna
 ## 8. Encrypted Excel Workbooks
 
 - **Both mapping templates (`TEMPLATE.xlsx`) and external `.xlsx` source workbooks** referenced in `Overlay` → `Content` can be password-protected (MS Office encryption via `msoffcrypto`).
+- **Headless / Unattended CLI (Recommended for scripts & CI):**
+  - **Environment variable:** `HR_XLSX_PASS='...' pdf-bulk-fill --pdf ... --template ... --password-env HR_XLSX_PASS`
+  - **Secret file (plain single line or JSON per-file map):** `pdf-bulk-fill --pdf ... --template ... --password-file ~/.secrets/hr_passwords.json` (JSON format: `{"TEMPLATE.xlsx": "pass1", "employees.xlsx": "pass2", "*": "fallback"}`).
+  - **Interactive terminal prompt:** When running in an interactive terminal (`stdin.isatty()`) without `--gui`, `--password-env`, or `--password-file`, the CLI securely prompts via `getpass` (input hidden). Non-interactive pipes without `--password-env` or `--password-file` fail fast with `EncryptedFileError`.
 - **GUI mode (`--gui`):** Prompts interactively once per encrypted workbook (`TEMPLATE.xlsx` and each encrypted source workbook).
 - **Python API:** Pass `password_provider=lambda filename: ...` to `run_batch(...)`, `load_record_list(...)`, `load_overlay_definitions(...)`, `load_template_settings(...)`, or `open_workbook(..., password=...)`.
-- **Headless CLI without `--gui`:** Raises `EncryptedFileError` if an encrypted workbook is encountered without a supplied password.
-- **In-memory security guarantee:** Decryption happens strictly in RAM (`io.BytesIO`) — no plaintext decrypted `.xlsx` temporary file is ever written to disk.
+- **Security guarantees:**
+  - Plaintext `--password` CLI arguments are intentionally not supported (to avoid leaking secrets in process lists and shell history), and credentials are never written to `session.json`.
+  - Decryption happens strictly in RAM (`io.BytesIO`) — no plaintext decrypted `.xlsx` temporary file is ever written to disk.
 
 ---
 

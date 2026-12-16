@@ -61,7 +61,7 @@ Build a clean, extensible Python application to bulk-fill PDF documents from Exc
 - Support `Font`, `FontSize`, `LineSpace`, horizontal `Align` (`left` default, `center`, `right`), and `SrinkToFit` / `ShrinkToFit` (word-wrap + font-size reduction within max width/lines and optional first-line indent).
 
 ### FR-6: Batch Execution, Session Persistence & UI
-- Support both interactive GUI mode (Tkinter file pickers & password prompt) and headless CLI mode (`session.json` / CLI arguments including `--flatten`, `--allow-truncation`, `--skip-missing-images`, `--currency`, `--input-locale`, and `--save-session`).
+- Support both interactive GUI mode (Tkinter file pickers & password prompt) and headless CLI mode (`session.json` / CLI arguments including `--flatten`, `--allow-truncation`, `--skip-missing-images`, `--currency`, `--input-locale`, `--password-env`, `--password-file`, interactive terminal `getpass` fallback, and `--save-session`).
 - Save and reload `session.json` for repeatable runs.
 - Detect output filename collisions across case-insensitive and Unicode-equivalent filenames before writing.
 - Generate one output PDF per record named `<key>-<identifier>.pdf` in the configured output folder, reporting per-record success/failure clearly.
