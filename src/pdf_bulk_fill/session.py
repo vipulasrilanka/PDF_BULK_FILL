@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pdf_bulk_fill.errors import SessionError
+from pdf_bulk_fill.errors import ExcelLoadError, SessionError
 
 
 @dataclass(frozen=True)
@@ -207,10 +207,19 @@ def resolve_source_path(
     session: SessionConfig,
     default_dir: str | Path,
 ) -> Path:
-    """Return the full path to a source file using session mappings or default_dir."""
+    """Return the full path to a source file using session mappings or confined default_dir."""
     for entry in session.source_files:
         if entry.name == source_name:
             if entry.file_path:
                 return Path(entry.file_path)
             return Path(entry.path) / source_name
-    return Path(default_dir) / source_name
+
+    base_dir = Path(default_dir)
+    source_rel = Path(source_name)
+    resolved_base = base_dir.resolve()
+    candidate = base_dir / source_rel
+    if source_rel.is_absolute() or not candidate.resolve().is_relative_to(resolved_base):
+        raise ExcelLoadError(
+            f"Source workbook path '{source_name}' escapes configured source directory '{base_dir}'."
+        )
+    return candidate

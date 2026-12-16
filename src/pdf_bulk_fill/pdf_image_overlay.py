@@ -137,10 +137,13 @@ def resolve_image_file(
     *,
     location: str | Path = "",
     base_dir: str | Path | None = None,
+    allow_external_paths: bool = False,
 ) -> Path:
     """Resolve an image path from ``file_name``, optional ``location``, and ``base_dir``.
 
-    Probes common image extensions when ``file_name`` has no suffix.
+    Probes common image extensions when ``file_name`` has no suffix. When ``base_dir``
+    is provided and ``allow_external_paths`` is False (default), relative traversals,
+    absolute paths, and symlinks resolving outside ``base_dir`` are rejected.
     """
     name_str = str(file_name).strip()
     if not name_str:
@@ -150,21 +153,31 @@ def resolve_image_file(
     loc_str = str(location).strip() if location is not None else ""
     loc_path = Path(loc_str) if loc_str else None
     base_path = Path(base_dir) if base_dir is not None else None
+    resolved_base = base_path.resolve() if base_path is not None else None
+
+    def _check_confined(target: Path, label: str) -> None:
+        if resolved_base is not None and not allow_external_paths:
+            if not target.resolve().is_relative_to(resolved_base):
+                raise ImageOverlayError(
+                    f"Image {label} escapes configured image directory '{base_path}'."
+                )
 
     candidates: list[Path] = []
     if name_path.is_absolute():
+        _check_confined(name_path, f"path '{file_name}'")
         candidates.append(name_path)
     elif loc_path is not None:
         if loc_path.is_absolute():
-            candidates.append(loc_path / name_path)
+            candidate = loc_path / name_path
+            _check_confined(candidate, f"location '{location}'")
+            candidates.append(candidate)
         elif base_path is not None:
-            resolved_base = base_path.resolve()
             primary = (base_path / loc_path / name_path).resolve()
-            if primary.is_relative_to(resolved_base):
+            if allow_external_paths or primary.is_relative_to(resolved_base):  # type: ignore[arg-type]
                 candidates.append(base_path / loc_path / name_path)
             if base_path.name == loc_path.name:
                 dedup = (base_path / name_path).resolve()
-                if dedup.is_relative_to(resolved_base):
+                if allow_external_paths or dedup.is_relative_to(resolved_base):  # type: ignore[arg-type]
                     candidates.append(base_path / name_path)
             if not candidates:
                 raise ImageOverlayError(
@@ -173,12 +186,7 @@ def resolve_image_file(
         else:
             candidates.append(loc_path / name_path)
     elif base_path is not None:
-        resolved_base = base_path.resolve()
-        candidate = (base_path / name_path).resolve()
-        if not candidate.is_relative_to(resolved_base):
-            raise ImageOverlayError(
-                f"Image path '{file_name}' escapes configured image directory '{base_path}'."
-            )
+        _check_confined(base_path / name_path, f"path '{file_name}'")
         candidates.append(base_path / name_path)
     else:
         candidates.append(name_path)
@@ -186,6 +194,7 @@ def resolve_image_file(
     for candidate in candidates:
         found = _probe_existing_file(candidate)
         if found is not None:
+            _check_confined(found, f"path '{file_name}'")
             return found
 
     raise ImageOverlayError(f"Image file not found: {candidates[0]}")

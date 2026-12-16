@@ -189,3 +189,103 @@ def test_issue_35_symlink_refusal_permissions_and_windows_filenames(tmp_path: Pa
     with pytest.raises(SessionError, match="symlink"):
         save_session(sess_link, SessionConfig(pdf_file="a.pdf", template_file="b.xlsx"))
     assert outside_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+
+
+def test_issue_33_directory_confinement_for_excel_sources_and_images(tmp_path: Path) -> None:
+    """Issue #33: Reject external/absolute/traversal/symlink image and Excel source paths."""
+    from pdf_bulk_fill import (
+        ExcelLoadError,
+        SessionConfig,
+        SourceFileEntry,
+        resolve_image_file,
+        resolve_source_path,
+    )
+
+    dataset_dir = tmp_path / "dataset"
+    ids_dir = dataset_dir / "ids"
+    outside_dir = tmp_path / "outside"
+    ids_dir.mkdir(parents=True)
+    outside_dir.mkdir(parents=True)
+
+    # Create legitimate and outside files
+    inside_img = ids_dir / "1001_front.png"
+    outside_img = outside_dir / "secret.png"
+    Image.new("RGB", (30, 30), (10, 200, 10)).save(inside_img)
+    Image.new("RGB", (30, 30), (200, 10, 10)).save(outside_img)
+
+    # Symlink inside ids_dir pointing outside dataset_dir
+    escape_link = ids_dir / "escape_link.png"
+    escape_link.symlink_to(outside_img)
+
+    # 1. Image confinement checks when base_dir is set
+    assert resolve_image_file("1001_front.png", location="ids", base_dir=dataset_dir) == inside_img
+    assert resolve_image_file(inside_img, base_dir=dataset_dir) == inside_img
+
+    # Absolute FileName outside base_dir -> rejected
+    with pytest.raises(ImageOverlayError, match="escapes configured image directory"):
+        resolve_image_file(outside_img, base_dir=dataset_dir)
+
+    # Absolute Location outside base_dir -> rejected
+    with pytest.raises(ImageOverlayError, match="escapes configured image directory"):
+        resolve_image_file("secret.png", location=outside_dir, base_dir=dataset_dir)
+
+    # Symlink inside base_dir resolving outside -> rejected
+    with pytest.raises(ImageOverlayError, match="escapes configured image directory"):
+        resolve_image_file("escape_link.png", location="ids", base_dir=dataset_dir)
+
+    # Explicit opt-in allow_external_paths=True works when intentionally requested
+    assert resolve_image_file(outside_img, base_dir=dataset_dir, allow_external_paths=True) == outside_img
+
+    # 2. Excel <File=...> confinement in resolve_source_path & run_batch
+    empty_sess = SessionConfig(pdf_file="form.pdf", template_file="tpl.xlsx")
+    with pytest.raises(ExcelLoadError, match="escapes configured source directory"):
+        resolve_source_path("../outside/payroll.xlsx", empty_sess, dataset_dir)
+    with pytest.raises(ExcelLoadError, match="escapes configured source directory"):
+        resolve_source_path(str(outside_dir / "payroll.xlsx"), empty_sess, dataset_dir)
+
+    # Explicit trusted session.json mapping IS allowed
+    mapped_sess = SessionConfig(
+        pdf_file="form.pdf",
+        template_file="tpl.xlsx",
+        source_files=[
+            SourceFileEntry(
+                name="payroll.xlsx",
+                path=str(outside_dir),
+                file_path=str(outside_dir / "payroll.xlsx"),
+            )
+        ],
+    )
+    assert resolve_source_path("payroll.xlsx", mapped_sess, dataset_dir) == outside_dir / "payroll.xlsx"
+
+    # End-to-end run_batch with ../ traversal in TEMPLATE.xlsx <File=...> fails with ExcelLoadError
+    wb_out = openpyxl.Workbook()
+    ws_out = wb_out.active
+    ws_out.title = "Employees"
+    ws_out.append(["EmpID", "NIC"])
+    ws_out.append(["1001", "199012345678"])
+    wb_out.save(outside_dir / "payroll.xlsx")
+    wb_out.close()
+
+    wb_tpl = openpyxl.Workbook()
+    ws_d = wb_tpl.active
+    ws_d.title = "Data"
+    ws_d.append(["Index", "Key", "", "", "ID"])
+    ws_d.append([1, "1001", "", "", "EscapeTest"])
+    ws_o = wb_tpl.create_sheet("Overlay")
+    ws_o.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws_o.append([
+        1,
+        "NIC",
+        "<Type=FormField><File=../outside/payroll.xlsx><Sheet=Employees><PrimaryKey=A><Value=B>",
+        "<Field=NIC>",
+        None,
+    ])
+    tpl = dataset_dir / "TEMPLATE.xlsx"
+    wb_tpl.save(tpl)
+    wb_tpl.close()
+
+    with pytest.raises(ExcelLoadError, match="escapes configured source directory"):
+        run_batch(RR_FORM_PATH, tpl, dataset_dir / "out")
+
+    with pytest.raises(ExcelLoadError, match="escapes configured source directory"):
+        run_batch(RR_FORM_PATH, tpl, dataset_dir / "out", source_dir=dataset_dir)

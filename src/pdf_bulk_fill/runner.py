@@ -526,7 +526,13 @@ def run_batch(
         for file_name in required_files:
             if source_dir is not None:
                 # Explicit --source-dir / source_dir override takes precedence over saved session
-                candidate = Path(source_dir) / file_name
+                src_base = Path(source_dir)
+                src_rel = Path(file_name)
+                candidate = src_base / src_rel
+                if src_rel.is_absolute() or not candidate.resolve().is_relative_to(src_base.resolve()):
+                    raise ExcelLoadError(
+                        f"Source workbook path '{file_name}' escapes configured source directory '{src_base}'."
+                    )
                 if not candidate.exists():
                     if file_locator is not None:
                         located = file_locator(file_name)
@@ -535,7 +541,7 @@ def run_batch(
                     if not candidate.exists():
                         raise ExcelLoadError(
                             f"Required source workbook '{file_name}' not found in "
-                            f"explicit source directory '{Path(source_dir)}'."
+                            f"explicit source directory '{src_base}'."
                         )
             else:
                 candidate = resolve_source_path(
