@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -18,6 +19,7 @@ DEFAULT_FONT = "Helvetica"
 DEFAULT_FONT_SIZE = 12.0
 DEFAULT_LINE_SPACE_FACTOR = 1.2
 MIN_SHRINK_FONT_SIZE = 6.0
+MAX_FONT_SIZE = 1000.0
 DEFAULT_ALIGN = "left"
 VALID_ALIGNS = frozenset({"left", "center", "right"})
 
@@ -65,21 +67,28 @@ def measure_to_points(measure: Any) -> float:
     if isinstance(measure, bool) or measure is None:
         raise PdfRenderError(f"Invalid coordinate/measure value: {measure!r}")
     if isinstance(measure, (int, float)):
-        return float(measure)
+        val = float(measure)
+        if not math.isfinite(val):
+            raise PdfRenderError(f"Non-finite coordinate/measure value: {measure!r}")
+        return val
     if isinstance(measure, str):
         raw = measure.strip().lower()
         if not raw:
             raise PdfRenderError("Empty coordinate/measure string.")
         try:
             if raw.endswith("mm"):
-                return float(raw[:-2].strip()) * PDF_DPMM
-            if raw.endswith("in"):
-                return float(raw[:-2].strip()) * PDF_DPI
-            if raw.endswith("pt"):
-                return float(raw[:-2].strip())
-            return float(raw)
+                val = float(raw[:-2].strip()) * PDF_DPMM
+            elif raw.endswith("in"):
+                val = float(raw[:-2].strip()) * PDF_DPI
+            elif raw.endswith("pt"):
+                val = float(raw[:-2].strip())
+            else:
+                val = float(raw)
         except ValueError as exc:
             raise PdfRenderError(f"Could not parse measure {measure!r}: {exc}") from exc
+        if not math.isfinite(val):
+            raise PdfRenderError(f"Non-finite coordinate/measure value: {measure!r}")
+        return val
     raise PdfRenderError(f"Unsupported measure type: {type(measure).__name__}")
 
 
@@ -95,16 +104,36 @@ def resolve_line_height(font_size: float, line_space: Any) -> float:
     if line_space is None or line_space == "":
         return font_size * DEFAULT_LINE_SPACE_FACTOR
     if isinstance(line_space, (int, float)) and not isinstance(line_space, bool):
-        return float(line_space)
+        val = float(line_space)
+        if not math.isfinite(val) or val < 0:
+            raise PdfRenderError(f"Invalid LineSpace value: {line_space!r}")
+        return val
     if isinstance(line_space, str):
         raw = line_space.strip()
         if raw.lower().endswith("x"):
             try:
-                return float(raw[:-1]) * font_size
+                mult = float(raw[:-1])
             except ValueError as exc:
                 raise PdfRenderError(f"Invalid LineSpace multiplier: {line_space!r}") from exc
+            if not math.isfinite(mult) or mult < 0:
+                raise PdfRenderError(f"Invalid LineSpace multiplier: {line_space!r}")
+            return mult * font_size
         return measure_to_points(raw)
     return font_size * DEFAULT_LINE_SPACE_FACTOR
+
+
+def _validate_font_size(raw_size: Any) -> float:
+    if isinstance(raw_size, bool):
+        raise PdfRenderError(f"Invalid FontSize value: {raw_size!r}")
+    try:
+        size = float(raw_size)
+    except (TypeError, ValueError) as exc:
+        raise PdfRenderError(f"Invalid FontSize value: {raw_size!r}") from exc
+    if not math.isfinite(size) or size <= 0 or size > MAX_FONT_SIZE:
+        raise PdfRenderError(
+            f"FontSize must be a finite number in (0, {MAX_FONT_SIZE:g}]: got {raw_size!r}."
+        )
+    return size
 
 
 def wrap_shrink_to_fit(
@@ -129,7 +158,7 @@ def wrap_shrink_to_fit(
         )
 
     words = str(text).split(" ")
-    current_size = float(font_size)
+    current_size = _validate_font_size(font_size)
 
     while current_size >= min_font_size:
         lines: list[RenderedLine] = []
@@ -215,7 +244,7 @@ def apply_text_overlays_to_page(
         y_pt = y_raw if origin == "top-left" else (page_height - y_raw)
 
         font_code = resolve_font_name(params.get("Font", DEFAULT_FONT))
-        font_size = float(params.get("FontSize", DEFAULT_FONT_SIZE))
+        font_size = _validate_font_size(params.get("FontSize", DEFAULT_FONT_SIZE))
         line_space_spec = params.get("LineSpace")
         func = params.get("Function")
 

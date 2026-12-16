@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -87,6 +88,8 @@ def parse_image_asset(raw: Any) -> ImageAsset | None:
         rotation = float(raw_rotation) if raw_rotation is not None and str(raw_rotation).strip() != "" else 0.0
     except ValueError as exc:
         raise ImageOverlayError(f"Invalid Rotation value: {raw_rotation!r}") from exc
+    if not math.isfinite(rotation):
+        raise ImageOverlayError(f"Invalid non-finite Rotation value: {raw_rotation!r}")
 
     keep_aspect = _parse_bool(data.get("KeepAspect"), default=True)
 
@@ -250,7 +253,7 @@ def _load_normalized_image_bytes(
             buf = io.BytesIO()
             normalized.save(buf, format="PNG")
             return buf.getvalue(), width, height
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise ImageOverlayError(f"Invalid or corrupt image file '{image_path}': {exc}") from exc
 
 

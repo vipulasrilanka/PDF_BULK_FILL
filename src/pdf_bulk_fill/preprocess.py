@@ -11,6 +11,9 @@ from num2words import num2words
 from pdf_bulk_fill.currency_parser import parse_currency_amount
 from pdf_bulk_fill.errors import PreprocessError
 
+MAX_ADD_SPACE_COUNT = 1000
+MAX_DECIMAL_PLACES = 20
+
 
 def extract_number(
     value: Any,
@@ -70,6 +73,10 @@ def _parse_decimal_places(decimal_points: Any) -> int:
         raise PreprocessError(f"Invalid decimal places specification: {decimal_points!r}") from exc
     if decimals < 0:
         raise PreprocessError(f"Decimal places must be non-negative: {decimals}")
+    if decimals > MAX_DECIMAL_PLACES:
+        raise PreprocessError(
+            f"Decimal places must be at most {MAX_DECIMAL_PLACES}: got {decimals}"
+        )
     return decimals
 
 
@@ -197,6 +204,10 @@ def apply_preprocess(
 
     if name == "AddSpace":
         count = max(0, int(extract_number(func.get("param2", 1), int)))
+        if count > MAX_ADD_SPACE_COUNT:
+            raise PreprocessError(
+                f"AddSpace count {count} exceeds maximum allowed ({MAX_ADD_SPACE_COUNT})."
+            )
         return text_str + (" " * count)
 
     if name == "FormatDate":
