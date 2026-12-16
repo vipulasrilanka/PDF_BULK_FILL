@@ -74,3 +74,13 @@ def test_issue_34_defusedxml_pillow_floor_and_security_md() -> None:
     assert "Reporting a Vulnerability" in sec_text
     assert "defusedxml" in sec_text
     assert "--flatten" in sec_text
+
+
+def test_package_version_matches_pyproject() -> None:
+    """Verify pdf_bulk_fill.__version__ matches [project].version in pyproject.toml."""
+    import pdf_bulk_fill
+
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    assert match is not None
+    assert pdf_bulk_fill.__version__ == match.group(1)
