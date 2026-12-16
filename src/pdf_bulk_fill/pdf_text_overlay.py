@@ -194,6 +194,8 @@ def apply_text_overlays_to_page(
     Returns the number of overlay entries drawn.
     """
     page_height = page.rect.height
+    page_rotation = page.rotation % 360
+    derot = page.derotation_matrix if page_rotation else None
     drawn_count = 0
 
     for overlay in overlays:
@@ -270,12 +272,16 @@ def apply_text_overlays_to_page(
                         draw_x = x_pt - line_w / 2.0
                     else:  # right
                         draw_x = x_pt - line_w
+            draw_pt = pymupdf.Point(draw_x, cursor_y)
+            if derot is not None:
+                draw_pt = draw_pt * derot
             page.insert_text(
-                pymupdf.Point(draw_x, cursor_y),
+                draw_pt,
                 line.text,
                 fontname=font_code,
                 fontsize=line.font_size,
                 color=(0, 0, 0),
+                rotate=page_rotation,
             )
 
         drawn_count += 1

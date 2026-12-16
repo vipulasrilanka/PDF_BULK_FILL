@@ -275,6 +275,8 @@ def apply_image_overlays_to_page(
     """
     inserted: list[str] = []
     page_height = page.rect.height
+    page_rotation = page.rotation % 360
+    derot = page.derotation_matrix if page_rotation else None
 
     for entry in image_overlays:
         name = str(entry.get("name", "image"))
@@ -329,7 +331,13 @@ def apply_image_overlays_to_page(
             if asset.keep_aspect
             else target_rect
         )
-        page.insert_image(dest_rect, stream=img_bytes, keep_proportion=asset.keep_aspect)
+        insert_rect = (dest_rect * derot).normalize() if derot is not None else dest_rect
+        page.insert_image(
+            insert_rect,
+            stream=img_bytes,
+            keep_proportion=asset.keep_aspect,
+            rotate=page_rotation,
+        )
         inserted.append(name)
 
     return inserted

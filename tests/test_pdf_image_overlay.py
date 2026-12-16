@@ -324,3 +324,57 @@ def test_issue_24_grayscale_and_palette_png_transparency_preserved(tmp_path: Pat
         assert 110 <= rl <= 145 and 110 <= gl <= 145 and 110 <= bl <= 145
     finally:
         out_doc.close()
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_issue_19_image_overlays_visible_and_upright_on_rotated_pages(
+    tmp_path: Path, rotation: int
+) -> None:
+    """Issue #19: Image overlays must render visibly and upright at displayed coords on rotated PDFs."""
+    # Wide 120x40 banner: left=green, middle=red, right=blue (tests both position & upright orientation)
+    banner_path = tmp_path / "banner.png"
+    banner = Image.new("RGB", (120, 40), (220, 30, 30))
+    bdraw = ImageDraw.Draw(banner)
+    bdraw.rectangle([0, 0, 29, 39], fill=(0, 220, 0))
+    bdraw.rectangle([90, 0, 119, 39], fill=(0, 0, 220))
+    banner.save(banner_path)
+
+    src_pdf = tmp_path / f"rot_img_{rotation}.pdf"
+    out_pdf = tmp_path / f"rot_img_{rotation}_out.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=600)
+    page.set_rotation(rotation)
+    doc.save(src_pdf)
+    doc.close()
+
+    disp_w = 600 if rotation in (90, 270) else 400
+    disp_h = 400 if rotation in (90, 270) else 600
+    x0, y0 = disp_w - 150, disp_h - 80  # right side (x > 400 on 90/270 -> off-page without derotation!)
+
+    inserted = add_image_overlays_to_pdf(
+        src_pdf,
+        out_pdf,
+        [
+            {
+                "name": "Banner",
+                "asset": {"FileName": str(banner_path)},
+                "param": {"X": x0, "Y": y0, "Width": 120, "Height": 40, "Origin": "top-left"},
+            }
+        ],
+    )
+    assert inserted == ["Banner"]
+
+    d2 = pymupdf.open(out_pdf)
+    try:
+        pix = d2[0].get_pixmap(dpi=72)
+        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+        # Left third must be green, center red, right third blue (proves exact position + upright orientation)
+        lg = im.getpixel((x0 + 12, y0 + 20))
+        mr = im.getpixel((x0 + 60, y0 + 20))
+        rb = im.getpixel((x0 + 108, y0 + 20))
+        assert lg[1] > 180 and lg[0] < 40 and lg[2] < 40, f"rot={rotation} left expected green, got {lg}"
+        assert mr[0] > 180 and mr[1] < 60 and mr[2] < 60, f"rot={rotation} mid expected red, got {mr}"
+        assert rb[2] > 180 and rb[0] < 40 and rb[1] < 40, f"rot={rotation} right expected blue, got {rb}"
+    finally:
+        d2.close()

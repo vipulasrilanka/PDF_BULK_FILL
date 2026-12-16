@@ -164,3 +164,58 @@ def test_add_text_overlays_error_cases(tmp_path: Path) -> None:
         add_text_overlays_to_pdf(
             tpl, tmp_path / "out.pdf", [{"name": "Bad", "string": "x", "param": {"X": 10}}]
         )
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_issue_19_text_overlays_visible_and_positioned_on_rotated_pages(
+    tmp_path: Path, rotation: int
+) -> None:
+    """Issue #19: Text overlays must render visibly and upright on 90/180/270-degree rotated pages."""
+    from PIL import Image
+
+    src = tmp_path / f"rot_{rotation}.pdf"
+    out = tmp_path / f"rot_{rotation}_out.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=600)
+    page.set_rotation(rotation)
+    doc.save(src)
+    doc.close()
+
+    # Displayed dimensions: 600x400 for 90/270, 400x600 for 0/180.
+    # Place text near the right side (x = displayed_width - 120) so unrotated coords would fall off-page on 90/270!
+    disp_w = 600 if rotation in (90, 270) else 400
+    target_x = disp_w - 120
+    overlays = [
+        {
+            "name": "TopRightLabel",
+            "string": "HELLO",
+            "param": {"X": target_x, "Y": 60, "Origin": "top-left", "FontSize": 14},
+        },
+        {
+            "name": "BottomLeftLabel",
+            "string": "BOTTOM",
+            "param": {"X": 30, "Y": 30, "Origin": "bottom-left", "FontSize": 14},
+        },
+    ]
+
+    assert add_text_overlays_to_pdf(src, out, overlays) == 2
+
+    d2 = pymupdf.open(out)
+    try:
+        p2 = d2[0]
+        extracted = p2.get_text()
+        assert "HELLO" in extracted
+        assert "BOTTOM" in extracted
+
+        # Verify dark text pixels actually rendered inside the expected displayed region around (target_x, 45..65)
+        pix = p2.get_pixmap(dpi=72)
+        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        dark_count = sum(
+            1
+            for y in range(44, 66)
+            for x in range(target_x - 2, target_x + 55)
+            if sum(im.getpixel((x, y))) < 300
+        )
+        assert dark_count > 30, f"Expected visible text pixels at rot={rotation}, got {dark_count}"
+    finally:
+        d2.close()
