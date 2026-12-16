@@ -169,3 +169,51 @@ def test_workbook_store_error_cases(tmp_path: Path) -> None:
 
         with pytest.raises(ExcelLoadError, match="Invalid column identifier"):
             store.lookup("employees.xlsx", "Employees", 1001, "123", "C")
+
+
+def test_issue_32_decrypt_uses_in_memory_bytesio_never_creates_temp_files(
+    tmp_path: Path,
+) -> None:
+    """Issue #32: Decrypting password-protected Excel must stay strictly in memory (no temp files)."""
+    import io
+    import msoffcrypto
+
+    plain = _create_sample_workbook(tmp_path / "plain_real.xlsx")
+    encrypted = tmp_path / "real_encrypted.xlsx"
+    with plain.open("rb") as src_fh, encrypted.open("wb") as dst_fh:
+        office = msoffcrypto.OfficeFile(src_fh)
+        office.load_key(password="hr-secret-2026")
+        office.encrypt("hr-secret-2026", dst_fh)
+
+    def _forbid_temp(*_args, **_kwargs):
+        raise AssertionError("Temporary file creation on disk is forbidden during decryption")
+
+    with patch("tempfile.NamedTemporaryFile", side_effect=_forbid_temp), patch(
+        "tempfile.mkstemp", side_effect=_forbid_temp
+    ):
+        wb = open_workbook(encrypted, password="hr-secret-2026")
+        try:
+            assert wb["Employees"]["C2"].value == "KAMAL PERERA"
+            assert wb["Employees"]["B4"].value == "881112223X"
+        finally:
+            wb.close()
+
+        with pytest.raises(EncryptedFileError, match="Failed to decrypt"):
+            open_workbook(encrypted, password="wrong-password")
+
+        # Verify mock decrypt receives an in-memory BytesIO stream
+        received_streams: list[object] = []
+        plain_bytes = plain.read_bytes()
+        mock_office = MagicMock()
+        mock_office.is_encrypted.return_value = True
+
+        def _capture_stream(dst) -> None:
+            received_streams.append(dst)
+            dst.write(plain_bytes)
+
+        mock_office.decrypt.side_effect = _capture_stream
+        with patch("pdf_bulk_fill.excel_loader.msoffcrypto.OfficeFile", return_value=mock_office):
+            wb2 = open_workbook(encrypted, password="pw")
+            wb2.close()
+        assert len(received_streams) == 1
+        assert isinstance(received_streams[0], io.BytesIO)

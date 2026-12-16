@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
+import io
 from pathlib import Path
 from typing import Any, Callable
 
@@ -35,28 +34,21 @@ def _is_encrypted_office_file(path: Path) -> bool:
 
 
 def _decrypt_and_load_workbook(path: Path, password: str) -> Workbook:
-    """Decrypt an encrypted .xlsx file via a temporary file with guaranteed cleanup."""
-    tmp_path: Path | None = None
+    """Decrypt an encrypted .xlsx file strictly in memory without touching disk."""
+    buf = io.BytesIO()
     try:
-        with tempfile.NamedTemporaryFile(
-            prefix="~temp~", suffix=".xlsx", delete=False
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-
         with path.open("rb") as src_fh:
             office_file = msoffcrypto.OfficeFile(src_fh)
             office_file.load_key(password=password)
-            with tmp_path.open("wb") as dst_fh:
-                office_file.decrypt(dst_fh)
-
-        return openpyxl.load_workbook(tmp_path, data_only=True)
+            office_file.decrypt(buf)
+        buf.seek(0)
+        return openpyxl.load_workbook(buf, data_only=True)
     except Exception as exc:
         raise EncryptedFileError(
             f"Failed to decrypt workbook '{path.name}': {exc}"
         ) from exc
     finally:
-        if tmp_path is not None and tmp_path.exists():
-            os.unlink(tmp_path)
+        buf.close()
 
 
 def open_workbook(
