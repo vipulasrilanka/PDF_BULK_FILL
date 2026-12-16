@@ -189,3 +189,60 @@ def test_apply_concat() -> None:
 
     with pytest.raises(TemplateParseError, match="not found"):
         apply_concat(resolved, "!<CONCAT><MissingField>", "x")
+
+
+def test_issue_18_literal_text_preserves_leading_zeros_in_parser_and_pdf(tmp_path: Path) -> None:
+    """Issue #18: Literal <Text=000123> must retain leading zeros through parsing and PDF rendering."""
+    import pymupdf
+    from pdf_bulk_fill import run_batch
+
+    # Parser-level checks across numeric-looking literal text values
+    assert parse_kv_pairs("<Type=FormField><Text=000123>") == {
+        "Type": "FormField",
+        "Text": "000123",
+    }
+    assert parse_kv_pairs("<Type=Text><Text=000123.00>") == {
+        "Type": "Text",
+        "Text": "000123.00",
+    }
+    assert parse_kv_pairs("<Type=Text><Text=-0042>") == {
+        "Type": "Text",
+        "Text": "-0042",
+    }
+
+    # End-to-end batch rendering into RR-Form.pdf AcroForm & coordinate text overlays
+    rr_form = Path(__file__).resolve().parents[1] / "templates" / "pdf" / "RR-Form.pdf"
+    tpl = tmp_path / "TEMPLATE.xlsx"
+    out_dir = tmp_path / "output"
+
+    wb = openpyxl.Workbook()
+    ws_data = wb.active
+    ws_data.title = "Data"
+    ws_data.append(["Index", "PrimaryKey", "ColC", "ColD", "Identifier"])
+    ws_data.append([1, "1001", "", "", "ZeroPreserved"])
+
+    ws_ov = wb.create_sheet("Overlay")
+    ws_ov.append(["Index", "Name", "Content", "Param", "PreProcess"])
+    ws_ov.append([1, "SerialNo", "<Type=FormField><Text=000123>", "<Field=Serial No>", None])
+    ws_ov.append([2, "EmpNo", "<Type=FormField><Text=0045>", "<Field=Emp No>", None])
+    ws_ov.append([3, "!<CONCAT><EmpNo>", "<Type=Text><Text=07>", None, None])
+    ws_ov.append([4, "CoordZero", "<Type=Text><Text=000789>", "<X=50><Y=50><Origin=top-left>", None])
+    wb.save(tpl)
+    wb.close()
+
+    summary = run_batch(rr_form, tpl, out_dir)
+    assert summary.succeeded == 1
+    assert summary.failed == 0
+
+    output_pdf = summary.results[0].output_path
+    assert output_pdf is not None and output_pdf.exists()
+
+    doc = pymupdf.open(output_pdf)
+    try:
+        page = doc[0]
+        widgets = {w.field_name: w.field_value for w in page.widgets()}
+        assert widgets["Serial No"] == "000123"
+        assert widgets["Emp No"] == "004507"
+        assert "000789" in page.get_text()
+    finally:
+        doc.close()
