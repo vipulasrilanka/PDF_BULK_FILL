@@ -218,6 +218,17 @@ def resolve_target_rect(
     return pymupdf.Rect(x, y0, x + width, y0 + height)
 
 
+def _has_transparency(img: Image.Image) -> bool:
+    """Return True if a Pillow image carries an alpha channel or transparency metadata."""
+    bands = img.getbands()
+    return (
+        "A" in bands
+        or "a" in bands
+        or bool(getattr(img, "has_transparency_data", False))
+        or "transparency" in img.info
+    )
+
+
 def _load_normalized_image_bytes(
     image_path: Path,
     *,
@@ -227,7 +238,10 @@ def _load_normalized_image_bytes(
     try:
         with Image.open(image_path) as img:
             normalized = ImageOps.exif_transpose(img)
-            if normalized.mode not in ("RGB", "RGBA"):
+            if _has_transparency(normalized):
+                if normalized.mode != "RGBA":
+                    normalized = normalized.convert("RGBA")
+            elif normalized.mode != "RGB":
                 normalized = normalized.convert("RGB")
             if rotation % 360 != 0:
                 # Pillow rotates counter-clockwise; negate for intuitive clockwise degrees

@@ -245,3 +245,82 @@ def test_add_image_overlays_skip_missing_and_errors(tmp_path: Path) -> None:
         add_image_overlays_to_pdf(
             RR_FORM_PATH, out_pdf, [{"name": "NoParam", "asset": "<FileName=x.png>"}]
         )
+
+
+def test_issue_24_grayscale_and_palette_png_transparency_preserved(tmp_path: Path) -> None:
+    """Issue #24: Transparent pixels in LA grayscale and transparent P/L PNGs must not render black."""
+    # Create a bright yellow background PDF page so any opaque black bleed is unmistakably detected
+    src_pdf = tmp_path / "yellow_bg.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    page.draw_rect(page.rect, color=(1, 1, 0), fill=(1, 1, 0))
+    doc.save(src_pdf)
+    doc.close()
+
+    # 1. Grayscale + Alpha (LA): left half fully transparent (0, 0), right half opaque black (0, 255)
+    la_path = tmp_path / "stamp_la.png"
+    la_img = Image.new("LA", (100, 100), color=(0, 0))
+    la_draw = ImageDraw.Draw(la_img)
+    la_draw.rectangle([50, 0, 99, 99], fill=(0, 255))
+    la_img.save(la_path)
+
+    # 2. Palette PNG with transparency index (P + tRNS)
+    pal_path = tmp_path / "stamp_p_trns.png"
+    p_img = Image.new("P", (100, 100), color=0)
+    p_img.putpalette([0, 0, 0, 20, 20, 20] + [0, 0, 0] * 254)
+    p_draw = ImageDraw.Draw(p_img)
+    p_draw.rectangle([50, 0, 99, 99], fill=1)
+    p_img.save(pal_path, transparency=0)
+
+    # 3. Opaque grayscale (L) with no transparency -> still converts cleanly to RGB
+    opaque_l_path = tmp_path / "opaque_l.png"
+    Image.new("L", (40, 40), color=128).save(opaque_l_path)
+
+    out_pdf = tmp_path / "out_alpha.pdf"
+    inserted = add_image_overlays_to_pdf(
+        src_pdf,
+        out_pdf,
+        [
+            {
+                "name": "GrayscaleAlpha",
+                "asset": {"FileName": str(la_path)},
+                "param": {"X": 20, "Y": 20, "Width": 100, "Height": 100, "Origin": "top-left"},
+            },
+            {
+                "name": "PaletteAlpha",
+                "asset": {"FileName": str(pal_path)},
+                "param": {"X": 160, "Y": 20, "Width": 100, "Height": 100, "Origin": "top-left"},
+            },
+            {
+                "name": "OpaqueGray",
+                "asset": {"FileName": str(opaque_l_path)},
+                "param": {"X": 20, "Y": 160, "Width": 40, "Height": 40, "Origin": "top-left"},
+            },
+        ],
+    )
+    assert inserted == ["GrayscaleAlpha", "PaletteAlpha", "OpaqueGray"]
+
+    out_doc = pymupdf.open(out_pdf)
+    try:
+        pix = out_doc[0].get_pixmap(dpi=72)
+        rendered = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+        # Transparent left half of LA overlay (x=40, y=70) must show yellow background (~255, 255, 0)
+        r, g, b = rendered.getpixel((40, 70))
+        assert (r, g) > (240, 240) and b < 20, f"Expected yellow background, got {(r, g, b)}"
+        # Opaque right half of LA overlay (x=95, y=70) must render dark/black
+        r2, g2, b2 = rendered.getpixel((95, 70))
+        assert max(r2, g2, b2) < 30, f"Expected dark opaque region, got {(r2, g2, b2)}"
+
+        # Transparent left half of P+tRNS overlay (x=180, y=70) must show yellow background
+        rp, gp, bp = rendered.getpixel((180, 70))
+        assert (rp, gp) > (240, 240) and bp < 20, f"Expected yellow background, got {(rp, gp, bp)}"
+        # Opaque right half of P+tRNS overlay (x=235, y=70) must render dark
+        rp2, gp2, bp2 = rendered.getpixel((235, 70))
+        assert max(rp2, gp2, bp2) < 40, f"Expected dark opaque region, got {(rp2, gp2, bp2)}"
+
+        # Opaque L image (x=40, y=180) must render mid-gray (~128)
+        rl, gl, bl = rendered.getpixel((40, 180))
+        assert 110 <= rl <= 145 and 110 <= gl <= 145 and 110 <= bl <= 145
+    finally:
+        out_doc.close()
