@@ -45,6 +45,7 @@ def test_issue_23_ci_workflow_tests_minimum_pymupdf_release() -> None:
     assert ci_path.exists(), "Missing .github/workflows/ci.yml"
     ci_text = ci_path.read_text(encoding="utf-8")
     assert "pymupdf==1.24.3" in ci_text
+    assert "--no-upgrade" not in ci_text
     assert "pytest" in ci_text
     assert "contents: read" in ci_text
 

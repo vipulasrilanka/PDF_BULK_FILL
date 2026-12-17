@@ -49,9 +49,8 @@ jobs:
       - name: Install package with minimum supported PyMuPDF (1.24.3)
         run: |
           python -m pip install --upgrade pip
-          pip install "pymupdf==1.24.3"
-          pip install --no-upgrade -e ".[dev]"
-          python -c "import pymupdf; assert hasattr(pymupdf.Document, 'bake'); print('PyMuPDF:', pymupdf.__version__)"
+          pip install -e ".[dev]" "pymupdf==1.24.3"
+          python -c "import importlib.metadata, pymupdf; v = importlib.metadata.version('pymupdf'); assert v == '1.24.3', v; assert hasattr(pymupdf.Document, 'bake'); print('PyMuPDF:', v)"
 
       - name: Run pytest with coverage gate
         run: pytest
